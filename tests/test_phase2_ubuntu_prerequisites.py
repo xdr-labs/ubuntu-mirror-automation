@@ -2,6 +2,8 @@
 """Regression tests for Phase 2 Ubuntu dependency closure and transaction safety."""
 from __future__ import print_function, unicode_literals
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -519,7 +521,7 @@ class SslCompanionBuildTests(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertFalse(os.path.isfile(os.path.join(self.dest, p2p.ARTIFACT_NAME)))
 
-    def test_snapshot_acquisition_uses_exact_verifiable_url(self):
+    def test_pinned_acquisition_uses_exact_r2_url(self):
         pin = p2p.snapshot_ssl_development_companion('3.0.13-0ubuntu3.15')
         self.assertIsNotNone(pin)
         row = p2p.package_record('libssl-dev', pin)
@@ -542,10 +544,98 @@ class SslCompanionBuildTests(unittest.TestCase):
         self.assertIn('libssl-dev', result['failed'])
         self.assertEqual(len(captured), 1)
         self.assertEqual(captured[0]['allow_download_url'],
-                         p2p.SSL_DEV_SNAPSHOT_URL)
+                         "https://downloads.xdr.ooo/dp-os-upgrade/prerequisites/noble/"
+                         "libssl-dev_3.0.13-0ubuntu3.15_amd64.deb")
         self.assertEqual(captured[0]['expected_sha256'],
                          p2p.SSL_DEV_SNAPSHOT_SHA256)
         self.assertEqual(captured[0]['expected_size'], 2408494)
+
+    def test_pinned_route_does_not_apply_to_other_versions_or_digests(self):
+        for field, value in (('version', '3.0.13-0ubuntu3.16'),
+                             ('sha256', 'a' * 64),
+                             ('filename', 'pool/main/o/openssl/other.deb')):
+            with self.subTest(field=field):
+                row = p2p.package_record('libssl-dev',
+                    p2p.snapshot_ssl_development_companion(p2p.SSL_DEV_SNAPSHOT_VERSION))
+                row[field] = value
+                collected = {'packages': [row], 'missing_deb': ['libssl-dev']}
+                captured = []
+                original = p2p.sm.acquire_file
+                def recording_acquire(**kwargs):
+                    captured.append(kwargs)
+                    raise RuntimeError('fixture')
+                p2p.sm.acquire_file = recording_acquire
+                try:
+                    p2p.acquire_missing_debs(collected, self.ubuntu,
+                                            archive_base='http://archive.example/ubuntu')
+                finally:
+                    p2p.sm.acquire_file = original
+                self.assertEqual(len(captured), 1)
+                self.assertEqual(captured[0]['allow_download_url'],
+                                 'http://archive.example/ubuntu/' + row['filename'])
+
+    def test_download_failure_reports_structured_http_status(self):
+        row = p2p.package_record('libssl-dev',
+            p2p.snapshot_ssl_development_companion(p2p.SSL_DEV_SNAPSHOT_VERSION))
+        collected = {'packages': [row], 'missing_deb': ['libssl-dev']}
+        original = p2p.sm.acquire_file
+        def failing_acquire(**kwargs):
+            raise p2p.sm.SelectiveDownloadError(
+                p2p.sm.ERROR_HTTP, 'HTTP 502',
+                {'http_status': 502, 'exception_type': 'HTTPError',
+                 'download_attempts': 5, 'exception_message': 'HTTP Error 502'})
+        p2p.sm.acquire_file = failing_acquire
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(log):
+                result = p2p.acquire_missing_debs(collected, self.ubuntu)
+        finally:
+            p2p.sm.acquire_file = original
+        self.assertEqual(result['failed'], ['libssl-dev'])
+        self.assertEqual(collected['missing_deb'], ['libssl-dev'])
+        self.assertIn('http_status=502', log.getvalue())
+        self.assertIn('error_code=SELECTIVE_DOWNLOAD_HTTP_ERROR', log.getvalue())
+        self.assertIn('exception_type=HTTPError', log.getvalue())
+        self.assertIn('download_attempts=5', log.getvalue())
+
+    def test_r2_redirect_cannot_leave_https_distribution_host(self):
+        url = 'https://downloads.xdr.ooo/dp-os-upgrade/prerequisites/noble/file.deb'
+        for target in ('http://downloads.xdr.ooo/file.deb',
+                       'https://archive.ubuntu.com/file.deb',
+                       'https://untrusted.example/file.deb',
+                       'https://downloads.xdr.ooo:8443/file.deb'):
+            with self.subTest(target=target):
+                handler = p2p.sm._CaptureRedirects()
+                with self.assertRaises(p2p.sm.HTTPError):
+                    handler.redirect_request(p2p.sm.Request(url), None, 302,
+                                             'Found', {}, target)
+        handler = p2p.sm._CaptureRedirects()
+        redirected = handler.redirect_request(p2p.sm.Request(url), None, 302,
+                                              'Found', {}, 'https://downloads.xdr.ooo/file.deb')
+        self.assertEqual(redirected.full_url, 'https://downloads.xdr.ooo/file.deb')
+
+    def test_r2_wrong_bytes_are_never_published(self):
+        row = p2p.package_record('libssl-dev',
+            p2p.snapshot_ssl_development_companion(p2p.SSL_DEV_SNAPSHOT_VERSION))
+        collected = {'packages': [row], 'missing_deb': ['libssl-dev']}
+        original = p2p.sm.download_url_to_path
+        def corrupt_download(url, tmp_path, entry_context=None):
+            with open(tmp_path, 'wb') as stream:
+                stream.write(b'x' * int(row['size']))
+            return {'http_status': 200, 'download_attempts': 1}
+        p2p.sm.download_url_to_path = corrupt_download
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(log):
+                result = p2p.acquire_missing_debs(collected, self.ubuntu)
+        finally:
+            p2p.sm.download_url_to_path = original
+        self.assertEqual(result['failed'], ['libssl-dev'])
+        self.assertEqual(collected['missing_deb'], ['libssl-dev'])
+        target = os.path.join(self.ubuntu, row['filename'])
+        self.assertFalse(os.path.exists(target))
+        self.assertFalse(os.path.exists(target + '.download'))
+        self.assertIn('exception_type=ChecksumError', log.getvalue())
 
     def test_no_ssl_runtime_does_not_add_companion(self):
         write_packages_index(self.ubuntu, 'noble-updates', 'main', [

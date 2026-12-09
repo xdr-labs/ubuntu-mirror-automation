@@ -1246,9 +1246,12 @@ def resolve_phase2_dependency_closure(
 SSL_DEV_SNAPSHOT_VERSION = '3.0.13-0ubuntu3.15'
 SSL_DEV_SNAPSHOT_SHA256 = 'cefc6371d90d953a4cbb35d72d871f057e4b961a3107186f67fe96a88040cdb8'
 SSL_DEV_SNAPSHOT_FILENAME = 'pool/main/o/openssl/libssl-dev_3.0.13-0ubuntu3.15_amd64.deb'
-SSL_DEV_SNAPSHOT_URL = (
-    'https://snapshot.ubuntu.com/ubuntu/20260919T000000Z/'
-    + SSL_DEV_SNAPSHOT_FILENAME
+# The signed Ubuntu snapshot remains the provenance of these exact bytes.
+# Serve the verified immutable companion from our R2 distribution instead
+# of requiring a live snapshot.ubuntu.com connection during preparation.
+SSL_DEV_R2_URL = (
+    'https://downloads.xdr.ooo/dp-os-upgrade/prerequisites/noble/'
+    + os.path.basename(SSL_DEV_SNAPSHOT_FILENAME)
 )
 
 
@@ -2007,14 +2010,15 @@ def acquire_missing_debs(
         url = package_upstream_url(
             rec.get('suite'), filename, archive_base, security_base,
         )
-        # A known superseded Noble package is retained by a signed Ubuntu
-        # snapshot. The URL override is bound to its exact verified identity,
-        # not to an arbitrary manifest-supplied field.
+        # Use the R2 copy of the exact signed-snapshot package only.
+        # Other versions and hashes retain the normal Ubuntu acquisition path.
+        # The pinned digest and size remain the independent trust anchor.
         if (rec.get('package') == 'libssl-dev'
                 and rec.get('version') == SSL_DEV_SNAPSHOT_VERSION
                 and filename == SSL_DEV_SNAPSHOT_FILENAME
                 and (rec.get('sha256') or '').lower() == SSL_DEV_SNAPSHOT_SHA256):
-            url = SSL_DEV_SNAPSHOT_URL
+            url = SSL_DEV_R2_URL
+            eprint("PHASE2_PREREQ_ACQUIRE_SOURCE=R2_PINNED package=%s url=%s" % (name, url))
         rec['url'] = url
         expected_sha = (rec.get('sha256') or '').strip() or None
         expected_size = _parse_size(rec.get('size'))
@@ -2039,6 +2043,16 @@ def acquire_missing_debs(
             eprint('PHASE2_PREREQ_ACQUIRE=FAIL package=%s reason=%s' % (
                 name, type(exc).__name__,
             ))
+            if isinstance(exc, sm.SelectiveDownloadError):
+                ctx = exc.context
+                # Structured diagnostics without logging arbitrary upstream
+                # URLs, redirect targets, proxy credentials or response text.
+                eprint('PHASE2_PREREQ_ACQUIRE_DETAIL package=%s error_code=%s http_status=%s exception_type=%s download_attempts=%s' % (
+                    name, exc.error_code,
+                    ctx.get('http_status') or 'UNKNOWN',
+                    ctx.get('exception_type') or type(exc).__name__,
+                    ctx.get('download_attempts') or 'UNKNOWN',
+                ))
             continue
         reason = verify_local_package_file(dest, rec)
         if reason:
