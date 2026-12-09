@@ -28,26 +28,48 @@ dp_phase2_staging_artifact_root() {
   printf '%s' "${PHASE2_STAGING_ARTIFACT_ROOT:-$PHASE2_STAGING_ARTIFACT_ROOT_DEFAULT}"
 }
 
+# Preserve the exact canonical checksum line while sending heartbeat to the
+# operator rather than contaminating the tree digest captured on stdout.
+dp_phase2_artifact_member_sha256() {
+  local f="$1" progress_lib
+  case "$f" in
+    images-*.tar)
+      if ! declare -F dp2_run_with_heartbeat >/dev/null 2>&1; then
+        progress_lib="$(dirname "${BASH_SOURCE[0]}")/dp-phase2-operation-progress.sh"
+        [[ -f "$progress_lib" ]] || return 1
+        source "$progress_lib" || return 1
+      fi
+      dp2_run_with_heartbeat "phase2_artifact_hash_${f}" "$PWD/$f" -- \
+        bash -c 'sha256sum "$1" >&3' _ "$f" 3>&1 >&2
+      ;;
+    *) sha256sum "$f" ;;
+  esac
+}
+
 dp_phase2_artifact_tree_hash() {
-  local target="${1:-}" root f
+  local target="${1:-}" root f digest
   [[ "$target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
   root="$(dp_phase2_staging_artifact_root)"
   [[ -d "$root" ]] || return 1
-  (
-    cd "$root" || exit 1
-    for f in \
-      aelladeb_py3_common.tar.gz \
-      aelladeb_py3_common.tar.gz.sha1 \
-      "aella-uvp-2404_${target}ubuntu1_amd64.deb" \
-      "aella-uvp-2404_${target}ubuntu1_amd64.deb.sha1" \
-      "images-${target}.list" \
-      "images-${target}.tar" \
-      "images-${target}.tar.sha256"
-    do
-      [[ -f "$f" ]] || exit 1
-      sha256sum "$f"
-    done
-  ) | sha256sum | awk '{print tolower($1)}'
+  digest="$(
+    set -o pipefail
+    (
+      cd "$root" || exit 1
+      for f in \
+        aelladeb_py3_common.tar.gz \
+        aelladeb_py3_common.tar.gz.sha1 \
+        "aella-uvp-2404_${target}ubuntu1_amd64.deb" \
+        "aella-uvp-2404_${target}ubuntu1_amd64.deb.sha1" \
+        "images-${target}.list" \
+        "images-${target}.tar" \
+        "images-${target}.tar.sha256"
+      do
+        [[ -f "$f" ]] || exit 1
+        dp_phase2_artifact_member_sha256 "$f" || exit 1
+      done
+    ) | sha256sum | awk '{print tolower($1)}'
+  )" || return 1
+  printf '%s\n' "$digest"
 }
 
 dp_phase2_staging_contract_env_path() {
@@ -236,7 +258,7 @@ dp_phase2_bringup_staging_gate() {
     return 1
   fi
 
-  artifact_actual="$(dp_phase2_artifact_tree_hash "$want_target" 2>/dev/null || true)"
+  artifact_actual="$(dp_phase2_artifact_tree_hash "$want_target" || true)"
   if [[ ! "$artifact_actual" =~ ^[0-9a-f]{64}$ ]]; then
     echo "PHASE2_STAGING_GATE=FAIL reason=artifact_tree_identity_unavailable"
     echo "VENDOR_BRINGUP_EXECUTED=NO"

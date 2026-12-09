@@ -1118,14 +1118,18 @@ assert_safe_tar_list() {
 
 artifact_manifest_hash() {
   local dir="$1"
-  local f
-  (
-    cd "$dir"
-    for f in "${ARTIFACT_FILES[@]}"; do
-      [[ -f "$f" ]] || exit 1
-      sha256sum "$f"
-    done
-  ) | sha256sum | awk '{print $1}'
+  local f digest
+  digest="$(
+    set -o pipefail
+    (
+      cd "$dir" || exit 1
+      for f in "${ARTIFACT_FILES[@]}"; do
+        [[ -f "$f" ]] || exit 1
+        dp_phase2_artifact_member_sha256 "$f" || exit 1
+      done
+    ) | sha256sum | awk '{print $1}'
+  )" || return 1
+  printf '%s\n' "$digest"
 }
 
 is_authoritative_release_image_key() {
@@ -2154,13 +2158,13 @@ ${f}"
   else
     if [[ -d "$ARTIFACT_DIR" ]]; then
       local old_h new_h
-      old_h="$(artifact_manifest_hash "$ARTIFACT_DIR" 2>/dev/null || true)"
+      old_h="$(artifact_manifest_hash "$ARTIFACT_DIR" || true)"
       if ! dp2_run_with_heartbeat phase2_manifest_hash "$NEW_ART" -- \
           du -sb "$NEW_ART"
       then
         die "manifest precheck failed"
       fi
-      new_h="$(artifact_manifest_hash "$NEW_ART" 2>/dev/null || true)"
+      new_h="$(artifact_manifest_hash "$NEW_ART" || true)"
       if [[ -n "$old_h" && -n "$new_h" && "$old_h" == "$new_h" ]]; then
         log "ARTIFACT_REUSE=PASS identical manifest"
         rm -rf "$NEW_ART"
@@ -2266,7 +2270,7 @@ ${f}"
     log "WARNING: POST_BRINGUP_MIGRATION_PERSIST=FAIL decision=${mig} (non-required; continuing)"
   fi
   local artifact_tree_sha
-  artifact_tree_sha="$(artifact_manifest_hash "$ARTIFACT_DIR" 2>/dev/null || true)"
+  artifact_tree_sha="$(artifact_manifest_hash "$ARTIFACT_DIR" || true)"
   [[ "$artifact_tree_sha" =~ ^[0-9a-fA-F]{64}$ ]] \
     || die "PHASE2_ARTIFACT_TREE_IDENTITY=FAIL"
   if ! dp_phase2_persist_staging_contract \

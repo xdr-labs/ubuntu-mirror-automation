@@ -101,6 +101,32 @@ dp_phase2_ipv4_is_internal_ntp() {
   return 1
 }
 
+# All external time probes share a short diagnostic budget; no synchronization wait.
+# Keep diagnostics on stderr so command substitutions receive only probe output.
+dp_phase2_time_probe() {
+  local limit=2 remaining rc=0 out
+  if [[ -n "${DP_PHASE2_TIME_DEADLINE:-}" ]]; then
+    remaining=$((DP_PHASE2_TIME_DEADLINE - SECONDS))
+    if ((remaining <= 0)); then
+      printf 'TIME_PROBE_WARNING name=%s reason=budget_exhausted\n' "$1" >&2
+      return 1
+    fi
+    ((remaining >= limit)) || limit="$remaining"
+  fi
+  if ! command -v timeout >/dev/null 2>&1; then
+    printf 'TIME_PROBE_WARNING name=%s reason=timeout_unavailable\n' "$1" >&2
+    return 1
+  fi
+  printf 'TIME_PROBE_START name=%s timeout_seconds=%s\n' "$1" "$limit" >&2
+  out="$(timeout -k 1s "${limit}s" "$@" 2>/dev/null)" || rc=$?
+  if ((rc != 0)); then
+    printf 'TIME_PROBE_WARNING name=%s rc=%s\n' "$1" "$rc" >&2
+    return 1
+  fi
+  printf 'TIME_PROBE_END name=%s rc=0\n' "$1" >&2
+  printf '%s' "$out"
+}
+
 dp_phase2_collect_ntp_sources() {
   # Prints candidate server/pool tokens (IP or hostname), one per line.
   local out conf line tok
@@ -108,7 +134,7 @@ dp_phase2_collect_ntp_sources() {
   if [[ -n "${DP_PHASE2_FAKE_NTPQ_PN:-}" ]]; then
     out="${DP_PHASE2_FAKE_NTPQ_PN}"
   elif command -v ntpq >/dev/null 2>&1; then
-    out="$(ntpq -pn 2>/dev/null || ntpq -p 2>/dev/null || true)"
+    out="$(dp_phase2_time_probe ntpq -pn || dp_phase2_time_probe ntpq -p || true)"
   fi
   if [[ -n "$out" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -176,7 +202,7 @@ dp_phase2_ntpq_selected_peer() {
   if [[ -n "${DP_PHASE2_FAKE_NTPQ_PN:-}" ]]; then
     out="${DP_PHASE2_FAKE_NTPQ_PN}"
   elif command -v ntpq >/dev/null 2>&1; then
-    out="$(ntpq -pn 2>/dev/null || ntpq -p 2>/dev/null || true)"
+    out="$(dp_phase2_time_probe ntpq -pn || dp_phase2_time_probe ntpq -p || true)"
   else
     return 1
   fi
@@ -201,7 +227,7 @@ dp_phase2_ntpq_leap_ok() {
   if [[ -n "${DP_PHASE2_FAKE_NTPQ_RV:-}" ]]; then
     rv="${DP_PHASE2_FAKE_NTPQ_RV}"
   elif command -v ntpq >/dev/null 2>&1; then
-    rv="$(ntpq -c rv 2>/dev/null || true)"
+    rv="$(dp_phase2_time_probe ntpq -c rv || true)"
   else
     return 1
   fi
@@ -213,7 +239,7 @@ dp_phase2_timedatectl_synchronized() {
   if [[ -n "${DP_PHASE2_FAKE_TIMEDATECTL:-}" ]]; then
     td="${DP_PHASE2_FAKE_TIMEDATECTL}"
   elif command -v timedatectl >/dev/null 2>&1; then
-    td="$(timedatectl status 2>/dev/null || true)"
+    td="$(dp_phase2_time_probe timedatectl status || true)"
   else
     return 1
   fi
@@ -227,7 +253,7 @@ dp_phase2_ntpwait_ok() {
     return $?
   fi
   command -v ntpwait >/dev/null 2>&1 || return 1
-  ntpwait >/dev/null 2>&1
+  dp_phase2_time_probe ntpwait -n 1 -s 1 >/dev/null
 }
 
 dp_phase2_clock_skew_from_ntpq_seconds() {
@@ -236,7 +262,7 @@ dp_phase2_clock_skew_from_ntpq_seconds() {
   if [[ -n "${DP_PHASE2_FAKE_NTPQ_PN:-}" ]]; then
     out="${DP_PHASE2_FAKE_NTPQ_PN}"
   elif command -v ntpq >/dev/null 2>&1; then
-    out="$(ntpq -pn 2>/dev/null || ntpq -p 2>/dev/null || true)"
+    out="$(dp_phase2_time_probe ntpq -pn || dp_phase2_time_probe ntpq -p || true)"
   else
     return 1
   fi
@@ -270,7 +296,7 @@ dp_phase2_clock_skew_from_http_date_seconds() {
     remote_epoch="${DP_PHASE2_FAKE_HTTP_DATE_EPOCH}"
     [[ "$remote_epoch" =~ ^[0-9]+$ ]] || return 1
   else
-    headers="$(curl -fsSI --connect-timeout 5 --max-time 10 "$url" 2>/dev/null || true)"
+    headers="$(dp_phase2_time_probe curl -fsSI --connect-timeout 2 --max-time 2 "$url" || true)"
     [[ -n "$headers" ]] || return 1
     date_hdr="$(printf '%s\n' "$headers" | awk -F': ' 'BEGIN{IGNORECASE=1} /^Date:/ {sub(/\r$/,"",$2); print $2; exit}')"
     [[ -n "$date_hdr" ]] || return 1
@@ -291,6 +317,8 @@ dp_phase2_clock_skew_from_http_date_seconds() {
 check_ntp_bringup_readiness() {
   # Time readiness and NTP_SOURCE_CLASS are advisory; vendor results remain authoritative.
   local skew="" synced=0
+  local DP_PHASE2_TIME_DEADLINE=$((SECONDS + 10))
+  log "TIME_READINESS_CHECK=START budget_seconds=10"
   TIME_READINESS="FAIL_TIME_UNVERIFIABLE"
   BRINGUP_READY="NO"
   CLOCK_SKEW_SECONDS=""
@@ -337,9 +365,9 @@ check_ntp_bringup_readiness() {
   fi
 
   # Unsynchronized: evaluate clock skew against ntpq offsets, then HTTP Date.
-  skew="$(dp_phase2_clock_skew_from_ntpq_seconds 2>/dev/null || true)"
+  skew="$(dp_phase2_clock_skew_from_ntpq_seconds || true)"
   if [[ -z "$skew" ]]; then
-    skew="$(dp_phase2_clock_skew_from_http_date_seconds 2>/dev/null || true)"
+    skew="$(dp_phase2_clock_skew_from_http_date_seconds || true)"
   fi
 
   if [[ -n "$skew" && "$skew" =~ ^[0-9]+$ ]]; then
