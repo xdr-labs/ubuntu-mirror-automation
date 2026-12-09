@@ -343,16 +343,17 @@ esac
 """,
     "df": r"""#!/usr/bin/env bash
 [[ "$PREFLIGHT_CASE" != df_error ]] || exit 1
-value=100
-if [[ "$PREFLIGHT_CASE" == root_space && "${!#}" == / ]]; then value=19; fi
-if [[ "$PREFLIGHT_CASE" == data_space && "${!#}" == /opt/aelladata ]]; then value=69; fi
-printf 'Avail\n%sG\n' "$value"
+value=$((100*1024**3))
+if [[ "$PREFLIGHT_CASE" == root_space && "${!#}" == / ]]; then value=$((20*1024**3-1)); fi
+if [[ "$PREFLIGHT_CASE" == data_space && "${!#}" == /opt/aelladata ]]; then value=$((70*1024**3-1)); fi
+printf 'Avail\n%s\n' "$value"
 """,
-    "pgrep": r"""#!/usr/bin/env bash
+    "ps": r"""#!/usr/bin/env bash
 case "$PREFLIGHT_CASE" in
-  package_busy) printf '12345 apt-get update\n'; exit 0 ;;
-  pgrep_error) exit 2 ;;
-  *) exit 1 ;;
+  package_busy) printf '12345 1 apt-get apt-get update\n'; exit 0 ;;
+  package_read_only) printf '12345 1 dpkg dpkg --print-architecture\n'; exit 0 ;;
+  ps_error) exit 2 ;;
+  *) exit 0 ;;
 esac
 """,
 }
@@ -380,7 +381,7 @@ cases = [
     ("bad_shell", "LOGIN_SHELL"), ("missing_account", "LOGIN_SHELL"),
     ("missing_root", "LOGIN_SHELL"), ("bad_root_shell", "LOGIN_SHELL"),
     ("root_space", "SPACE"), ("data_space", "SPACE"), ("df_error", "SPACE"),
-    ("package_busy", "PACKAGE_ACTIVITY"), ("pgrep_error", "PACKAGE_ACTIVITY"),
+    ("package_busy", "PACKAGE_ACTIVITY"), ("package_read_only", None), ("ps_error", "PACKAGE_ACTIVITY"),
 ]
 for case, failed_check in cases:
     os_release.write_text(
@@ -402,9 +403,9 @@ for case, failed_check in cases:
         assert "PHASE2_PREFLIGHT=FAIL check=" + failed_check in output, (case, output)
         assert "PHASE2_PREFLIGHT=PASS" not in output, (case, output)
     if case == "root_space":
-        assert "root=19GiB(required=20)" in output, output
+        assert "root_bytes=21474836479(required=21474836480)" in output, output
     if case == "data_space":
-        assert "data=69GiB(required=70)" in output, output
+        assert "data_bytes=75161927679(required=75161927680)" in output, output
     print("PASS: displayed preflight " + case)
 PY_PREFLIGHT
 then

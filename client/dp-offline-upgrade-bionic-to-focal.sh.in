@@ -6367,9 +6367,37 @@ load_runner_config() {
   log INFO "RUNNER_CONFIG_LOAD=PASS"
 }
 
+active_apt_source_text() {
+  local main="$1" dir="$2" f name
+  for f in "$main" "$dir"/*.list "$dir"/*.sources; do
+    [[ -f "$f" ]] || continue
+    name="${f##*/}"
+    [[ "$name" =~ ^[a-zA-Z0-9_.-]+$ ]] || continue
+    if [[ "$f" == *.sources ]]; then
+      awk '
+        function flush() {
+          if (text != "" && !disabled) printf "%s", text
+          text=""; disabled=0
+        }
+        /^[[:space:]]*$/ { flush(); next }
+        /^[[:space:]]*#/ { next }
+        tolower($0) ~ /^enabled:[[:space:]]*no[[:space:]]*$/ { disabled=1 }
+        { text=text $0 "\n" }
+        END { flush() }
+      ' "$f" || return 1
+    else
+      awk '{sub(/#.*/, ""); if ($0 ~ /^[[:space:]]*deb(-src)?[[:space:]]/) print}' "$f" || return 1
+    fi
+  done
+  return 0
+}
+
 assert_no_external_apt() {
-  if grep -RqiE '(archive|security|old-releases|changelogs)\.ubuntu\.com' \
-      "$(_hp /etc/apt/sources.list)" "$(_hp /etc/apt/sources.list.d)" 2>/dev/null; then
+  local active_sources
+  if ! active_sources="$(active_apt_source_text "$(_hp /etc/apt/sources.list)" "$(_hp /etc/apt/sources.list.d)")"; then
+    fail_stage 1 "unable to inspect active APT sources"
+  fi
+  if grep -qiE '(archive|security|old-releases|changelogs)\.ubuntu\.com' <<<"$active_sources"; then
     log ERROR "external Ubuntu repository present - abort"
     fail_stage 1 "external Ubuntu repository present"
   fi
@@ -6377,13 +6405,11 @@ assert_no_external_apt() {
     log ERROR "meta-release points at external host - abort"
     fail_stage 1 "meta-release external host"
   fi
-  if grep -qiE 'trusted[[:space:]]*=[[:space:]]*yes' \
-      "$(_hp /etc/apt/sources.list)" "$(_hp /etc/apt/sources.list.d)"/* 2>/dev/null; then
+  if grep -qiE 'trusted[[:space:]]*=[[:space:]]*yes' <<<"$active_sources"; then
     log ERROR "trusted=yes forbidden"
     fail_stage 1 "trusted=yes forbidden"
   fi
-  if grep -qiE 'signed-by=' \
-      "$(_hp /etc/apt/sources.list)" "$(_hp /etc/apt/sources.list.d)"/* 2>/dev/null; then
+  if grep -qiE 'signed-by=' <<<"$active_sources"; then
     log ERROR "FAIL_SIGNED_BY_PRESENT_IN_DISTUPGRADE_SOURCE"
     fail_stage 1 "FAIL_SIGNED_BY_PRESENT_IN_DISTUPGRADE_SOURCE"
   fi
@@ -6877,6 +6903,31 @@ write_state() {
   printf '%s\n' "$1" | durable_atomic_write "write_state" "$STATE_FILE" || return 1
 }
 
+active_apt_source_text() {
+  local main="$1" dir="$2" f name
+  for f in "$main" "$dir"/*.list "$dir"/*.sources; do
+    [[ -f "$f" ]] || continue
+    name="${f##*/}"
+    [[ "$name" =~ ^[a-zA-Z0-9_.-]+$ ]] || continue
+    if [[ "$f" == *.sources ]]; then
+      awk '
+        function flush() {
+          if (text != "" && !disabled) printf "%s", text
+          text=""; disabled=0
+        }
+        /^[[:space:]]*$/ { flush(); next }
+        /^[[:space:]]*#/ { next }
+        tolower($0) ~ /^enabled:[[:space:]]*no[[:space:]]*$/ { disabled=1 }
+        { text=text $0 "\n" }
+        END { flush() }
+      ' "$f" || return 1
+    else
+      awk '{sub(/#.*/, ""); if ($0 ~ /^[[:space:]]*deb(-src)?[[:space:]]/) print}' "$f" || return 1
+    fi
+  done
+  return 0
+}
+
 main() {
   write_state POST_BOOT_VERIFY
   local ver code arch
@@ -6888,7 +6939,13 @@ main() {
   if dpkg_audit_has_issues; then log ERROR "dpkg audit"; write_state FAILED; exit 1; fi
   apt-get check >/dev/null 2>&1 || { log ERROR "broken deps"; write_state FAILED; exit 1; }
   [[ -d /opt/aelladata ]] || { log ERROR "aelladata missing"; write_state FAILED; exit 1; }
-  if grep -RqiE '(archive|security|old-releases)\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null; then
+  local active_sources
+  if ! active_sources="$(active_apt_source_text /etc/apt/sources.list /etc/apt/sources.list.d)"; then
+    log ERROR "unable to inspect active APT sources"
+    write_state FAILED
+    exit 1
+  fi
+  if grep -qiE '(archive|security|old-releases)\.ubuntu\.com' <<<"$active_sources"; then
     log ERROR "external apt sources active"
     write_state FAILED
     exit 1
