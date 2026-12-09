@@ -1012,6 +1012,20 @@ p2b_assert_staging_may_mutate_artifacts() {
 }
 
 # Worker body: run vendor script, write exact completion sentinel.
+# Match the vendor's documented AELDEV-71725 self-logging contract.
+# Unknown log contracts retain the existing stdout+stderr capture.
+p2b_run_vendor_logged() {
+  local vendor="$1" logf="$2"
+  shift 2
+  if grep -Fq 'AELDEV-71725: redirect stdout to /dev/null, ONLY stderr to LOG_FILE.' "$vendor" \
+    && grep -Fq 'echo "$msg" >> "$LOG_FILE" 2>/dev/null || true' "$vendor" \
+    && grep -Fxq 'LOG_FILE="${LOG_FILE:-/var/log/aella/aella_py3_bringup.log}"' "$vendor"; then
+    LOG_FILE="$logf" bash "$vendor" "$@" >/dev/null 2>>"$logf"
+  else
+    bash "$vendor" "$@" >>"$logf" 2>&1
+  fi
+}
+
 p2b_worker_main() {
   local vendor="$1"
   shift
@@ -1173,8 +1187,7 @@ p2b_worker_main() {
   prev_e=0
   [[ $- == *e* ]] && prev_e=1
   set +e
-  # Keep vendor stdout discarded; stderr+log via vendor's own logging when possible.
-  bash "$vendor" "$@" >>"$logf" 2>&1
+  p2b_run_vendor_logged "$vendor" "$logf" "$@"
   rc=$?
   [[ "$prev_e" -eq 1 ]] && set -e
 

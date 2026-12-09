@@ -62,3 +62,34 @@ with tempfile.TemporaryDirectory() as temp:
                        env=env, capture_output=True, text=True, timeout=10)
     assert r.returncode != 0 and not r.stdout.strip(), (r.returncode, r.stdout, r.stderr)
     print("PASS failed image checksum cannot emit tree digest")
+
+    # Reproduce the actual vendor logger, using the shipped production fixture
+    # (do not execute the full vendor script or its package commands).
+    fixture = (ROOT / "tests/fixtures/dp-phase2/production-3af369/bringup_py3_dp_after_os_upgrade.sh").read_text()
+    native_log = fixture.split("\nlog() {\n", 1)[1].split("\n}\n", 1)[0]
+    native_detach = fixture.split("\ndetach_guard() {\n", 1)[1].split("\n}\n", 1)[0]
+    vendor = d / "vendor.sh"
+    vendor.write_text('#!/bin/bash\nLOG_FILE="${LOG_FILE:-/var/log/aella/aella_py3_bringup.log}"\n'
+                      + 'log() {\n' + native_log + '\n}\n'
+                      + 'detach_guard() {\n' + native_detach + '\n}\n'
+                      + 'log "vendor direct and stdout"\nprintf "tee payload\\\n" | tee -a "$LOG_FILE"\n'
+                      + 'echo stderr-only >&2\nlog "WORKER_ORCHESTRATION=PASS"\nexit 17\n')
+    log = d / "bringup.log"
+    lifecycle = str(LIB / "dp-phase2-bringup-lifecycle.sh")
+    r = subprocess.run(["bash", "-c", 'source "$1"; p2b_run_vendor_logged "$2" "$3"',
+                        "test", lifecycle, str(vendor), str(log)],
+                       env=env, capture_output=True, text=True, timeout=10)
+    assert r.returncode == 17, (r.returncode, r.stdout, r.stderr)
+    content = log.read_text()
+    assert content.count("vendor direct and stdout") == 1, content
+    assert content.count("tee payload") == 1, content
+    assert content.count("stderr-only") == 1, content
+    assert content.count("WORKER_ORCHESTRATION=PASS") == 1, content
+    # Do not silently discard stdout from unknown or older log contracts.
+    vendor.write_text('#!/bin/bash\necho stdout-only\necho stderr-only >&2\nexit 19\n')
+    log.unlink()
+    r = subprocess.run(["bash", "-c", 'source "$1"; p2b_run_vendor_logged "$2" "$3"',
+                        "test", lifecycle, str(vendor), str(log)],
+                       env=env, capture_output=True, text=True, timeout=10)
+    assert r.returncode == 19 and log.read_text() == "stdout-only\nstderr-only\n"
+    print("PASS vendor-native logging once, stderr and completion evidence preserved, fallback and exit status")
