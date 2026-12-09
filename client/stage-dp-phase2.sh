@@ -551,27 +551,21 @@ require_noble() {
   [[ "$codename" == "noble" ]] || die "VERSION_CODENAME=noble required (got ${codename:-unknown})"
 }
 
-free_gib() {
-  local path="$1"
-  local kib
-  kib="$(df -Pk "$path" | awk 'NR==2 {print $4}')"
-  echo $((kib / 1024 / 1024))
-}
-
 require_space() {
   [[ -d /opt/aelladata ]] || die "/opt/aelladata missing"
   local aella_free root_free
-  aella_free="$(free_gib /opt/aelladata)"
-  root_free="$(free_gib /)"
-  [[ "$aella_free" -ge "$MIN_AELLADATA_GIB" ]] || die "/opt/aelladata free ${aella_free}GiB < ${MIN_AELLADATA_GIB}GiB"
-  [[ "$root_free" -ge "$MIN_ROOT_GIB" ]] || die "/ free ${root_free}GiB < ${MIN_ROOT_GIB}GiB"
+  aella_free="$(free_bytes /opt/aelladata)" || die "unable to measure /opt/aelladata free space"
+  root_free="$(free_bytes /)" || die "unable to measure / free space"
+  [[ "$aella_free" -ge $((MIN_AELLADATA_GIB * 1024 * 1024 * 1024)) ]] || die "/opt/aelladata free ${aella_free} bytes < ${MIN_AELLADATA_GIB}GiB"
+  [[ "$root_free" -ge $((MIN_ROOT_GIB * 1024 * 1024 * 1024)) ]] || die "/ free ${root_free} bytes < ${MIN_ROOT_GIB}GiB"
 }
 
 free_bytes() {
   local path="$1"
-  local kib
-  kib="$(df -Pk "$path" | awk 'NR==2 {print $4}')"
-  echo $((kib * 1024))
+  local available
+  available="$(df -B1 --output=avail "$path" | awk 'NR==2 {print $1}')" || return 1
+  [[ "$available" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$available"
 }
 
 # Peak model after extract-into-candidate (no second full cp -a tree):
@@ -592,10 +586,11 @@ require_phase2_dynamic_space() {
   [[ -f "$cache_tar" ]] || die "verified bundle missing for disk preflight"
   bundle_bytes="$(stat -c%s "$cache_tar" 2>/dev/null || echo 0)"
   [[ "$bundle_bytes" =~ ^[0-9]+$ && "$bundle_bytes" -gt 0 ]] || die "bundle size unavailable for disk preflight"
-  avail="$(free_bytes /opt/aelladata)"
+  avail="$(free_bytes /opt/aelladata)" || die "unable to measure /opt/aelladata free space"
   peak="$(phase2_estimate_peak_bytes "$bundle_bytes")"
-  # Bundle already occupies space; required additional free is peak - bundle.
-  required=$((peak - bundle_bytes))
+  # Both the verified bundle and any existing artifact tree are already
+  # reflected in df's available bytes. Only the candidate and margin are new.
+  required=$((bundle_bytes + 5 * 1024 * 1024 * 1024))
   [[ "$required" -lt "$bundle_bytes" ]] && required="$bundle_bytes"
   PHASE2_ESTIMATED_PEAK_BYTES="$peak"
   PHASE2_REQUIRED_FREE_BYTES="$required"
@@ -1003,27 +998,19 @@ require_no_active_os_upgrade() {
     $1 == self_pid { next }
     $1 == self_ppid { next }
     $3 == "ps" || $3 == "awk" || $3 == "grep" || $3 == "sed" { next }
-    # Skip this helper and its wrappers (comm is usually bash)
-    $0 ~ /stage-dp-phase2/ { next }
-    $0 ~ /test_dp_phase2/ { next }
-
-    $0 ~ /[d]p-offline-upgrade-/ { print; next }
-    $0 ~ /[d]p-os-upgrade-runner/ { print; next }
-    $0 ~ /[u]buntu-release-upgrader/ { print; next }
-    $0 ~ /[d]o-release-upgrade/ { print; next }
-
-    $3 == "apt-get" || $4 ~ /(^|[[:space:]/])apt-get([:]|$)/ {
-      # Ignore short-lived read-only checks that may still appear in the snapshot
-      if ($0 ~ /apt-get[[:space:]]+check/) next
-      print
-      next
+    function basename(p) { sub(/^.*\//,"",p); return p }
+    function upgrade(p) { return p ~ /dp-offline-upgrade-[^[:space:]]*\.sh$/ || p ~ /^dp-os-upgrade-runner/ || p == "ubuntu-release-upgrader" || p == "do-release-upgrade" || p == "DistUpgrade" || p == "DistUpgradeMain.py" }
+    {
+      exe=basename($4); comm=$3; arg=basename($5)
+      if (upgrade(exe) || upgrade(comm) ||
+          ((exe ~ /^(bash|sh|dash|python[0-9.]*)$/ || comm ~ /^(bash|sh|dash|python[0-9.]*)$/) && (upgrade(arg) || $5 ~ /\/ubuntu-release-upgrader\//))) { print; next }
+      if (exe ~ /^(apt|apt-get|dpkg)$/ || comm ~ /^(apt|apt-get|dpkg)$/) {
+        if ((exe == "apt" || exe == "apt-get" || comm == "apt" || comm == "apt-get") && NF == 5 && $5 == "check") next
+        if ((exe == "dpkg" || comm == "dpkg") && NF == 5 && $5 ~ /^(--audit|--print-architecture|--print-foreign-architectures|--version|-l|--list)$/) next
+        print
+      }
     }
-    $3 == "dpkg" || $4 ~ /(^|[[:space:]/])dpkg([:]|$)/ {
-      if ($0 ~ /dpkg[[:space:]]+--audit/) next
-      print
-      next
-    }
-  ' || true)"
+  ')" || die "unable to inspect upgrade processes"
 
   if [[ -n "${hits// }" ]]; then
     printf '%s\n' "$hits" >&2
