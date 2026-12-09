@@ -1893,6 +1893,9 @@ install_bringup_lifecycle_wrapper() {
       "${_STAGE_LIB_DIR}/dp-phase2-ubuntu-prerequisites.sh" \
       "${BRINGUP_DIR}/lib/dp-phase2-ubuntu-prerequisites.sh"
   fi
+  # The staging contract hashes artifacts with this generation-verified helper.
+  install -o root -g root -m 0600 "${_STAGE_LIB_DIR}/dp-phase2-operation-progress.sh" "${lib_dest}/dp-phase2-operation-progress.sh"
+  install -o root -g root -m 0644 "${_STAGE_LIB_DIR}/dp-phase2-operation-progress.sh" "${BRINGUP_DIR}/lib/dp-phase2-operation-progress.sh"
   local _extra
   for _extra in dp-phase2-time-readiness.sh dp-phase2-staging-contract.sh \
     dp-phase2-post-bringup-migration.sh dp-phase2-cluster-validation.sh; do

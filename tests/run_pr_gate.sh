@@ -65,6 +65,7 @@ run_step "phase2_legacy_product_transition" bash tests/test_phase2_legacy_produc
 run_step "phase2_aella_login_shell" bash tests/test_phase2_login_shell_normalization.sh
 run_step "phase2_shell_recovery_skew" python3 tests/test_phase2_shell_recovery_skew.py
 run_step "phase2_bounded_diagnostics" python3 tests/test_phase2_bounded_diagnostics.py
+run_step "phase2_progress_helper_publication" python3 tests/test_phase2_progress_helper_publication.py
 run_step "phase2_audit_minimal" python3 tests/test_phase2_audit_minimal.py
 run_step "phase2_phase1_shell_provenance" python3 tests/test_phase2_phase1_shell_provenance.py
 run_step "phase2_legacy_stage_contract" bash tests/test_phase2_legacy_stage_contract.sh
