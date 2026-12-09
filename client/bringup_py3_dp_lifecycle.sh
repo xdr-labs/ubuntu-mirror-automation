@@ -485,8 +485,8 @@ start_or_monitor() {
 
   [[ -n "$TARGET_VERSION" ]] || p2b_lifecycle_die "--version is required to start bringup"
 
-  # Hard gate: staging may have completed with BRINGUP_READY=NO; never start vendor
-  # bringup when time readiness fails. Detached worker must not launch before this.
+  # Report time diagnostics before detaching. DNS/NTP warnings do not block;
+  # missing or invalid helper contracts still fail closed.
   if declare -F p2b_emit_mtu_warning >/dev/null 2>&1; then
     p2b_emit_mtu_warning || true
   fi
@@ -499,7 +499,7 @@ start_or_monitor() {
       echo "BRINGUP_READINESS_RESULT=NO"
       echo "VENDOR_BRINGUP_EXECUTED=NO"
       echo "ARTIFACT_STAGING_RESULT=NOT_CHECKED_HERE"
-      p2b_lifecycle_die "bringup blocked: TIME_READINESS=${TIME_READINESS:-UNKNOWN} (time unverifiable; excessive measured skew is warning-only)"
+      p2b_lifecycle_die "bringup blocked: TIME_READINESS=${TIME_READINESS:-UNKNOWN} (time diagnostic helper failed)"
     fi
   else
     p2b_lifecycle_die "bringup blocked: time readiness helper missing"

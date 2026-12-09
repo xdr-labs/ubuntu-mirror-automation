@@ -135,7 +135,7 @@ POLICY_PHASE2_CHECKS_AFFECT_OS_PREFLIGHT="false"
 POLICY_MISSING_PHASE2_BUNDLE_WHEN_PHASE2_NOT_REQUIRED="info"
 POLICY_THIRD_PARTY_REPOSITORIES="warning"
 POLICY_AELLADATA_NOT_SEPARATE_MOUNT="warning"
-POLICY_UNKNOWN_NTP_STATUS="blocker"
+POLICY_UNKNOWN_NTP_STATUS="warning"
 POLICY_MISSING_PACKAGE_SOURCE_EVIDENCE="blocker"
 POLICY_CRITICAL_HELD_PACKAGES="systemd,udev,apt,dpkg,linux-generic,ubuntu-minimal,ubuntu-standard,ubuntu-release-upgrader-core,update-manager-core"
 POLICY_SUPPORTED_COLLECTOR_SCRIPT_VERSIONS="1.0.1,1.0.2"
@@ -366,6 +366,9 @@ load_policy() {
       printf -v "POLICY_${k}" '%s' "${!varname}"
     fi
   done
+
+  # Legacy policy files may still request a blocker; DNS/NTP diagnostics are advisory.
+  POLICY_UNKNOWN_NTP_STATUS="warning"
 
   # Type checks
   for k in MIN_ROOT_AVAILABLE_BYTES MIN_BOOT_AVAILABLE_BYTES MIN_AELLADATA_AVAILABLE_BYTES MIN_INODE_AVAILABLE_PERCENT; do
@@ -1394,7 +1397,7 @@ check_repositories() {
       "Re-collect without --skip-network or use --live-check" \
       "network/dns-tests.tsv" "archive.ubuntu.com"
   else
-    add_check DNS_ARCHIVE_UBUNTU network FAIL BLOCKER "$dns_a" "SUCCESS" \
+    add_check DNS_ARCHIVE_UBUNTU network WARN WARNING "$dns_a" "SUCCESS" \
       "DNS for archive.ubuntu.com failed" \
       "Fix DNS then re-collect or --live-check" \
       "network/dns-tests.tsv" "archive.ubuntu.com"
@@ -1412,7 +1415,7 @@ check_repositories() {
       "No DNS evidence for security.ubuntu.com" \
       "Re-collect network evidence" "network/dns-tests.tsv" "security.ubuntu.com"
   else
-    add_check DNS_SECURITY_UBUNTU network FAIL BLOCKER "$dns_s" "SUCCESS" \
+    add_check DNS_SECURITY_UBUNTU network WARN WARNING "$dns_s" "SUCCESS" \
       "DNS for security.ubuntu.com failed" \
       "Fix DNS" "network/dns-tests.tsv" "security.ubuntu.com"
   fi
@@ -1683,22 +1686,15 @@ check_ntp() {
       "Clock is synchronized according to collector evidence" \
       "none" "summary.json" "time.ntp_synchronized"
   elif [[ "$sync" == "false" ]]; then
-    add_check NTP_SYNCHRONIZED time FAIL BLOCKER "synchronized=false (${source})" "synchronized=true" \
+    add_check NTP_SYNCHRONIZED time WARN WARNING "synchronized=false (${source})" "synchronized=true" \
       "Clock is not synchronized; APT Release files are skew-sensitive" \
       "Fix NTP/chrony/timesyncd then re-collect" \
       "summary.json" "time.ntp_synchronized"
   else
-    if [[ "$POLICY_UNKNOWN_NTP_STATUS" == "blocker" ]]; then
-      add_check NTP_SYNCHRONIZED time FAIL BLOCKER "unknown (${source})" "synchronized=true" \
-        "NTP synchronization status unknown" \
-        "Ensure timedatectl/chronyc/ntpq evidence is collected" \
-        "summary.json" "time.ntp_synchronized"
-    else
-      add_check NTP_SYNCHRONIZED time UNKNOWN WARNING "unknown (${source})" "synchronized=true" \
-        "NTP synchronization status unknown" \
-        "Re-collect time sync evidence" \
-        "summary.json" "time.ntp_synchronized"
-    fi
+    add_check NTP_SYNCHRONIZED time WARN WARNING "unknown (${source})" "synchronized=true" \
+      "NTP synchronization status unknown" \
+      "Re-collect time sync evidence" \
+      "summary.json" "time.ntp_synchronized"
   fi
 }
 

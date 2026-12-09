@@ -268,11 +268,12 @@ MOCK
   set -e
   out="$(cat "$td/out")"
   pkill -f "sleep 3600" 2>/dev/null || true
-  if [[ "$rc" -ne 0 ]] \
+  if [[ "$rc" -eq 0 ]] \
     && printf '%s\n' "$out" | grep -q 'NTPQ_PROBE_TIMEOUT=YES' \
-    && printf '%s\n' "$out" | grep -q 'TIME_READINESS=FAIL_TIME_UNVERIFIABLE' \
+    && printf '%s\n' "$out" | grep -q 'TIME_READINESS=PASS_WITH_WARNING' \
+    && printf '%s\n' "$out" | grep -q 'TIME_UNVERIFIABLE' \
     && ! printf '%s\n' "$out" | grep -q 'TIME_READINESS=PASS_SYNCED'; then
-    pass "timeout without fallback stays fail-closed (no false sync)"
+    pass "timeout without fallback warns (no false sync)"
   else
     fail "timeout without fallback incorrectly reported sync (rc=${rc})"
     printf '%s\n' "$out"

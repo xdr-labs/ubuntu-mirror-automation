@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Phase 2 time/NTP readiness helpers (skew warning-only; unverifiable time still gates).
+# Phase 2 time/NTP readiness helpers (environmental time failures are advisory).
 # shellcheck shell=bash
-# Staging may complete with BRINGUP_READY=NO. Vendor bringup must re-check and hard-block.
+# Staging and vendor bringup report time diagnostics without blocking on sync failure.
 
 if ! declare -F log >/dev/null 2>&1; then
   log() { printf '%s\n' "$*"; }
@@ -289,7 +289,7 @@ dp_phase2_clock_skew_from_http_date_seconds() {
 }
 
 check_ntp_bringup_readiness() {
-  # Time readiness is the bringup gate. NTP_SOURCE_CLASS is informational only.
+  # Time readiness and NTP_SOURCE_CLASS are advisory; vendor results remain authoritative.
   local skew="" synced=0
   TIME_READINESS="FAIL_TIME_UNVERIFIABLE"
   BRINGUP_READY="NO"
@@ -368,16 +368,17 @@ check_ntp_bringup_readiness() {
     return 0
   fi
 
-  TIME_READINESS="FAIL_TIME_UNVERIFIABLE"
-  BRINGUP_READY="NO"
-  NTP_BRINGUP_READINESS="FAIL"
-  log "TIME_READINESS=FAIL_TIME_UNVERIFIABLE"
-  log "BRINGUP_READY=NO"
+  TIME_READINESS="PASS_WITH_WARNING"
+  BRINGUP_READY="YES"
+  NTP_BRINGUP_READINESS="WARN_TIME_UNVERIFIABLE"
+  log "WARNING: TIME_UNVERIFIABLE NTP synchronization unconfirmed; upgrade continues"
+  log "TIME_READINESS=PASS_WITH_WARNING"
+  log "BRINGUP_READY=YES"
   return 0
 }
 
 
-# Hard gate for vendor bringup start. Returns 0 only when bringup is allowed.
+# Time diagnostics before vendor bringup. Environmental warnings do not block.
 # Sets ARTIFACT_STAGING_RESULT-compatible TIME_* globals via check_ntp_bringup_readiness.
 # Loads persisted PHASE2_TIME_REF_URL before evaluation so HTTP-Date fallback works
 # without requiring the operator to re-pass --mirror-url.

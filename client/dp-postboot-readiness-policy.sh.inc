@@ -235,7 +235,7 @@ check_and_repair_dns_resolver() {
         DNS_RESOLVER_REPAIR="FAIL"
         DNS_SERVERS_CONFIGURED="NONE"
         DNS_NAME_RESOLUTION="NOT_TESTED"
-        postboot_policy_log ERROR "ERROR: broken systemd-resolved stub link and no valid dns-nameservers in ${interfaces}"
+        postboot_policy_log WARN "WARNING: broken systemd-resolved stub link and no valid dns-nameservers in ${interfaces}"
         emit_dns_result
         return 1
       fi
@@ -592,22 +592,26 @@ check_time_readiness() {
           NTP_BRINGUP_READINESS="PASS"
           postboot_policy_log WARN "WARNING: time synchronization not confirmed; clock skew ${skew}s is within ${MAX_CLOCK_SKEW_SECONDS}s"
         else
-          TIME_READINESS="FAIL_CLOCK_SKEW"
-          BRINGUP_READY="NO"
-          NTP_BRINGUP_READINESS="FAIL"
-          postboot_policy_log ERROR "ERROR: clock skew ${skew}s exceeds ${MAX_CLOCK_SKEW_SECONDS}s"
+          TIME_READINESS="PASS_WITH_WARNING"
+          BRINGUP_READY="YES"
+          NTP_BRINGUP_READINESS="WARN_CLOCK_SKEW"
+          postboot_policy_log WARN "WARNING: clock skew ${skew}s exceeds ${MAX_CLOCK_SKEW_SECONDS}s; upgrade continues"
         fi
       else
-        TIME_READINESS="FAIL_TIME_UNVERIFIABLE"
-        BRINGUP_READY="NO"
-        NTP_BRINGUP_READINESS="FAIL"
-        postboot_policy_log ERROR "ERROR: time synchronization is unconfirmed and no usable time reference was obtained"
+        TIME_READINESS="PASS_WITH_WARNING"
+        BRINGUP_READY="YES"
+        NTP_BRINGUP_READINESS="WARN_TIME_UNVERIFIABLE"
+        postboot_policy_log WARN "WARNING: TIME_UNVERIFIABLE NTP synchronization unconfirmed; upgrade continues"
       fi
     fi
   fi
 
   if [[ "$BRINGUP_READY" == "YES" && "$NTP_SOURCE_CLASS" != "INTERNAL" ]]; then
-    postboot_policy_log WARN "WARNING: no internal NTP source detected; continuing because local clock readiness passed"
+    if [[ "$NTP_BRINGUP_READINESS" == "PASS" ]]; then
+      postboot_policy_log WARN "WARNING: no internal NTP source detected; continuing because local clock readiness passed"
+    else
+      postboot_policy_log WARN "WARNING: no internal NTP source detected; upgrade continues"
+    fi
   fi
   postboot_policy_log INFO "TIME_READINESS=${TIME_READINESS}"
   postboot_policy_log INFO "CLOCK_SKEW_SECONDS=${CLOCK_SKEW_SECONDS}"

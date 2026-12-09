@@ -99,7 +99,7 @@ peak="$(phase2_estimate_peak_bytes 1000)"
 # peak = 1000 + 1000 + existing(~102400) + 5GiB
 [[ "$peak" -gt 5000000000 ]] && pass "peak includes safety margin" || fail "peak=$peak"
 
-# --- Finding 3: time gate hard-blocks bringup + nounset / persisted ref ---
+# --- Finding 3: advisory time checks + nounset / persisted ref ---
 # shellcheck source=/dev/null
 source "${ROOT}/client/lib/dp-phase2-time-readiness.sh"
 
@@ -117,11 +117,11 @@ nounset_out="$(
   check_ntp_bringup_readiness 2>&1 || true
   printf 'TR=%s BR=%s\n' "${TIME_READINESS}" "${BRINGUP_READY}"
 )" || true
-echo "$nounset_out" | grep -q 'TR=FAIL_TIME_UNVERIFIABLE' \
-  && pass "nounset missing time-ref → FAIL_TIME_UNVERIFIABLE" \
+echo "$nounset_out" | grep -q 'TR=PASS_WITH_WARNING' \
+  && pass "nounset missing time-ref → PASS_WITH_WARNING" \
   || fail "nounset unverifiable: $nounset_out"
-echo "$nounset_out" | grep -q 'BR=NO' \
-  && pass "nounset missing time-ref → BRINGUP_READY=NO" \
+echo "$nounset_out" | grep -q 'BR=YES' \
+  && pass "nounset missing time-ref → BRINGUP_READY=YES" \
   || fail "nounset ready"
 if echo "$nounset_out" | grep -qiE 'unbound variable|MIRROR_URL:'; then
   fail "nounset crashed on unbound MIRROR_URL"
@@ -133,10 +133,10 @@ gate_out="$(
   unset MIRROR_URL DP_PHASE2_TIME_REF_URL || true
   dp_phase2_bringup_time_gate 2>&1 || true
 )"
-echo "$gate_out" | grep -q 'BRINGUP_TIME_GATE=FAIL' \
-  && pass "bringup time gate fails without time ref" || fail "gate fail missing ref"
-echo "$gate_out" | grep -q 'VENDOR_BRINGUP_EXECUTED=NO' \
-  && pass "time fail reports VENDOR_BRINGUP_EXECUTED=NO" || fail "vendor exec marker"
+echo "$gate_out" | grep -q 'BRINGUP_TIME_GATE=PASS' \
+  && pass "bringup time gate allows missing time ref" || fail "gate blocked missing ref"
+echo "$gate_out" | grep -q 'TIME_UNVERIFIABLE' \
+  && pass "time warning remains visible" || fail "time warning marker"
 
 # B: persisted Mirror URL available → HTTP Date fallback usable
 export PHASE2_TIME_REF_ENV="${TMP}/time-ref.env"
@@ -160,16 +160,13 @@ check_ntp_bringup_readiness >/dev/null || true
 dp_phase2_bringup_time_gate >/dev/null \
   && pass "time gate allows PASS_WITH_WARNING" || fail "gate warning"
 
-# D: unacceptable clock skew → gate fails (vendor execution remains zero)
+# D: excessive clock skew → advisory
 export DP_PHASE2_FAKE_LOCAL_EPOCH="$((now + 9999))"
 check_ntp_bringup_readiness >/dev/null || true
-[[ "$TIME_READINESS" == "FAIL_CLOCK_SKEW" && "$BRINGUP_READY" == "NO" ]] \
-  && pass "unacceptable skew → FAIL_CLOCK_SKEW" || fail "skew fail time=$TIME_READINESS"
-if dp_phase2_bringup_time_gate >/dev/null 2>&1; then
-  fail "skew gate should hard-fail"
-else
-  pass "time fail vendor execution remains zero (gate blocks)"
-fi
+[[ "$TIME_READINESS" == "PASS_WITH_WARNING" && "$BRINGUP_READY" == "YES" ]] \
+  && pass "excessive skew → PASS_WITH_WARNING" || fail "skew fail time=$TIME_READINESS"
+dp_phase2_bringup_time_gate >/dev/null 2>&1 \
+  && pass "time gate allows excessive skew warning" || fail "skew gate blocked"
 
 # E: PASS_SYNCED path remains unchanged
 export DP_PHASE2_FAKE_NTPWAIT_RC=0

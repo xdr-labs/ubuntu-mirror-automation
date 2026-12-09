@@ -55,7 +55,7 @@ if dp_phase2_bringup_time_gate; then echo 'CASE_GATE=PASS'; else echo 'CASE_GATE
 """
     for scenario, state, readiness, gate in (
         ("excessive", "PASS_WITH_WARNING", "YES", "PASS"),
-        ("unverifiable", "FAIL_TIME_UNVERIFIABLE", "NO", "FAIL"),
+        ("unverifiable", "PASS_WITH_WARNING", "YES", "PASS"),
     ):
         result = subprocess.run(
             ["bash", "-c", script, "test", str(TIME)],
@@ -69,6 +69,8 @@ if dp_phase2_bringup_time_gate; then echo 'CASE_GATE=PASS'; else echo 'CASE_GATE
         if scenario == "excessive":
             assert "CASE_SKEW=377" in result.stdout
             assert "CLOCK_SKEW_EXCEEDS_TOLERANCE" in result.stdout
+        if scenario == "unverifiable":
+            assert "TIME_UNVERIFIABLE" in result.stdout, result.stdout
         print("PASS time readiness", scenario)
 
 

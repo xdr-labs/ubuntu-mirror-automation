@@ -60,8 +60,8 @@ grep -q 'check_ntp_bringup_readiness || true' "$STAGE" \
 # Postboot order: DNS before COMPLETED_NOBLE; time before COMPLETED_NOBLE.
 if grep -q 'check_and_repair_dns_resolver' "$J2N_IN" \
   && grep -q 'check_time_readiness' "$J2N_IN" \
-  && grep -q 'not recording COMPLETED_NOBLE' "$J2N_IN"; then
-  pass "postboot records COMPLETED_NOBLE only after DNS+time"
+  && grep -q 'DNS_POSTBOOT_VALIDATION=WARN' "$J2N_IN"; then
+  pass "postboot reports DNS+time before COMPLETED_NOBLE"
 else
   fail "postboot COMPLETED_NOBLE ordering markers missing"
 fi
@@ -290,8 +290,8 @@ ntpq_skew_bad=$'     remote           refid      st t when poll reach   delay   
   export DP_PHASE2_FAKE_TIMEDATECTL=$'System clock synchronized: no\nNTP service: n/a\n'
   export DP_PHASE2_FAKE_NTP_CONF="/nonexistent"
   check_ntp_bringup_readiness
-  [[ "$TIME_READINESS" == "FAIL_CLOCK_SKEW" && "$BRINGUP_READY" == "NO" ]]
-) && pass "time: skew>300 → FAIL_CLOCK_SKEW" || fail "time: skew bad"
+  [[ "$TIME_READINESS" == "PASS_WITH_WARNING" && "$BRINGUP_READY" == "YES" ]]
+) && pass "time: skew>300 → PASS_WITH_WARNING" || fail "time: skew bad"
 
 (
   export DP_PHASE2_FAKE_NTPWAIT_RC=1
@@ -302,8 +302,8 @@ ntpq_skew_bad=$'     remote           refid      st t when poll reach   delay   
   unset DP_PHASE2_FAKE_HTTP_DATE_EPOCH DP_PHASE2_FAKE_LOCAL_EPOCH
   export DP_PHASE2_FAKE_HTTP_DATE_EPOCH="not-an-epoch"
   check_ntp_bringup_readiness
-  [[ "$TIME_READINESS" == "FAIL_TIME_UNVERIFIABLE" && "$BRINGUP_READY" == "NO" ]]
-) && pass "time: no reference → FAIL_TIME_UNVERIFIABLE" || fail "time: unverifiable"
+  [[ "$TIME_READINESS" == "PASS_WITH_WARNING" && "$BRINGUP_READY" == "YES" ]]
+) && pass "time: no reference → PASS_WITH_WARNING" || fail "time: unverifiable"
 
 (
   export DP_PHASE2_FAKE_NTPWAIT_RC=1

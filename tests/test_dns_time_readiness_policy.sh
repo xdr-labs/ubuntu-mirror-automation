@@ -70,6 +70,28 @@ else
   fail "invalid Noble postboot validation order"
 fi
 
+# Execute the real call-site block: DNS failure must not skip time or the kernel gate.
+ROOT_TEST_OUTPUT="$(mktemp)"
+postboot_dns_time_block="$(sed -n '/^  # 4) DNS resolver inspect/,/^  # 6) Kernel post-hop gate/{ /^  # 6)/d; p; }' "$TEMPLATE")"
+if (
+  log() { printf '%s %s\n' "$1" "$2"; }
+  write_state() { printf 'STATE=%s\n' "$1"; }
+  check_and_repair_dns_resolver() { return 1; }
+  check_time_readiness() { TIME_READINESS=PASS_SYNCED; echo 'TIME_PROBE_EXECUTED=YES'; return 0; }
+  emit_dns_time_result_contract() { :; }
+  eval "$postboot_dns_time_block"
+  echo 'NEXT_KERNEL_GATE=REACHED'
+) > "$ROOT_TEST_OUTPUT" 2>&1; then
+  grep -q 'DNS_POSTBOOT_VALIDATION=WARN' "$ROOT_TEST_OUTPUT" &&
+  grep -q 'TIME_PROBE_EXECUTED=YES' "$ROOT_TEST_OUTPUT" &&
+  grep -q 'NEXT_KERNEL_GATE=REACHED' "$ROOT_TEST_OUTPUT" &&
+  ! grep -q 'STATE=FAILED' "$ROOT_TEST_OUTPUT" &&
+    pass "DNS failure is advisory; remaining checks execute" || fail "DNS advisory contract"
+else
+  fail "DNS failure prevented remaining checks"
+fi
+rm -f "$ROOT_TEST_OUTPUT"
+
 # shellcheck source=../client/dp-postboot-readiness-policy.sh.inc
 source "$POSTBOOT_POLICY"
 
@@ -279,11 +301,11 @@ P_300='     remote           refid      st t when poll reach   delay   offset   
 run_time_case "unsynchronized skew exactly 300 seconds" PASS_WITH_WARNING YES INTERNAL ntpwait_rc=1 \
   "ntpq_p=$P_300" 'ntpq_rv=leap=11\n' 'timedatectl=System clock synchronized: no\n'
 P_301='     remote           refid      st t when poll reach   delay   offset   jitter\n==============================================================================\n+10.1.1.5 .GPS. 1 u 2 64 377 1.0 301000.0 0.2\n'
-run_time_case "clock skew over threshold" FAIL_CLOCK_SKEW NO INTERNAL ntpwait_rc=1 \
+run_time_case "clock skew over threshold" PASS_WITH_WARNING YES INTERNAL ntpwait_rc=1 \
   "ntpq_p=$P_301" 'ntpq_rv=leap=11\n' 'timedatectl=System clock synchronized: no\n'
 run_time_case "HTTP Date fallback" PASS_WITH_WARNING YES UNKNOWN ntpwait_rc=1 \
   'timedatectl=System clock synchronized: no\n' http_skew=120
-run_time_case "time reference unavailable" FAIL_TIME_UNVERIFIABLE NO UNKNOWN ntpwait_rc=1 \
+run_time_case "time reference unavailable" PASS_WITH_WARNING YES UNKNOWN ntpwait_rc=1 \
   'timedatectl=System clock synchronized: no\n' curl_fail=1
 
 # Public-only NTP must remain ready and emit the warning-only contract.

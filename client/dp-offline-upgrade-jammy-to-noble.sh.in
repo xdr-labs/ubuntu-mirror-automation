@@ -5354,15 +5354,12 @@ main() {
   log INFO "DEFAULT_ROUTE_CHECK=PASS"
   log INFO "BASIC_NETWORK_ROUTE=PASS"
   # 4) DNS resolver inspect / limited auto-repair (before COMPLETED_NOBLE)
-  if ! check_and_repair_dns_resolver; then
-    emit_dns_time_result_contract || true
-    log ERROR "DNS_POSTBOOT_VALIDATION=FAIL"
-    log ERROR "DNS resolver validation/repair failed; not recording COMPLETED_NOBLE"
-    write_state FAILED
-    exit 1
+  if ! check_and_repair_dns_resolver || [[ "$DNS_NAME_RESOLUTION" == "FAIL" ]]; then
+    log WARN "DNS_POSTBOOT_VALIDATION=WARN DNS resolution or repair failed; upgrade continues"
+  else
+    log INFO "DNS_POSTBOOT_VALIDATION=PASS"
   fi
-  log INFO "DNS_POSTBOOT_VALIDATION=PASS"
-  # 5) time readiness (skew/unverifiable hard-fail; sync-only never hard-fails alone)
+  # 5) time diagnostics (sync, skew and unavailable references are advisory)
   if ! check_time_readiness; then
     emit_dns_time_result_contract || true
     log ERROR "TIME_POSTBOOT_VALIDATION=FAIL"
@@ -5370,7 +5367,11 @@ main() {
     write_state FAILED
     exit 1
   fi
-  log INFO "TIME_POSTBOOT_VALIDATION=PASS"
+  if [[ "$TIME_READINESS" == "PASS_WITH_WARNING" ]]; then
+    log WARN "TIME_POSTBOOT_VALIDATION=WARN NTP/clock verification warning; upgrade continues"
+  else
+    log INFO "TIME_POSTBOOT_VALIDATION=PASS"
+  fi
   emit_dns_time_result_contract || true
   # 6) Kernel post-hop gate — AWS and generic are mutually exclusive.
   # Profile authority: detect_aws_upgrade_profile (persisted source_kernel_flavor,
@@ -5397,7 +5398,7 @@ main() {
       exit 1
     fi
   fi
-  # 7) COMPLETED_NOBLE — only after DNS + time readiness + kernel gate
+  # 7) COMPLETED_NOBLE — after required OS/package/route/kernel gates; DNS/time advisory
   write_state COMPLETED_NOBLE
   mkdir -p /etc/motd.d 2>/dev/null || true
   cat >"$MOTD" <<EOF

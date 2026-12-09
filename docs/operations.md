@@ -417,7 +417,7 @@ informational only (`PHASE2_MTU_HARD_FAIL=NO`).
 
 See [architecture-phase2-source-bringup.md](architecture-phase2-source-bringup.md).
 
-Staging never executes `bringup_py3_dp_after_os_upgrade.sh`. Do not run bringup until `NTP_BRINGUP_READINESS=PASS` (internal NTP only).
+Staging never executes `bringup_py3_dp_after_os_upgrade.sh`. DNS/NTP and clock-reference problems produce warnings rather than blocking OS completion or Phase 2. Restore customer DNS and accurate synchronized time for supported DP operation; actual APT, integrity, staging and vendor bringup failures remain blocking.
 
 `--source-dp-version` remains an optional operator fallback inside the stage
 helper when auto-detection fails; Mirror Manager generated commands do not

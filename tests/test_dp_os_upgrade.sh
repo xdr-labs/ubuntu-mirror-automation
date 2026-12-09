@@ -835,9 +835,9 @@ d=json.load(open(dst/"preflight-summary.json"))
 d["completed_at_utc"]=datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 json.dump(d, open(dst/"preflight-summary.json","w"), indent=2)
 PY
-run_cli install --preflight "$WORKDIR/pf-ntp" --execute \
-  --acknowledge-destructive-upgrade "I_UNDERSTAND_THIS_OS_UPGRADE_IS_DESTRUCTIVE"
-[[ "$RC" -eq 20 ]] && pass "NTP unsync blocked" || fail "ntp rc=$RC"
+run_cli check --preflight "$WORKDIR/pf-ntp"
+[[ "$RC" -eq 0 ]] && grep -q 'NTP synchronization unconfirmed; upgrade continues' "$WORKDIR/stderr" \
+  && pass "NTP unsync warns without blocking" || fail "ntp rc=$RC"
 export DP_OS_UPGRADE_FAKE_NTP=1
 
 # ntpq / multi-source NTP evaluation (Ubuntu 16.04 ntpd false-negative fix)

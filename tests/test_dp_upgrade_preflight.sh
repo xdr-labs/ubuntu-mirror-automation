@@ -300,6 +300,28 @@ grep DNS_ARCHIVE_UBUNTU "$RESDIR/checks.tsv" | grep -q PASS && pass "404 not cla
 # selected archive xenial endpoints 404 → FAIL
 grep XENIAL_REPOSITORY "$RESDIR/checks.tsv" | grep -q FAIL && pass "xenial 404 availability FAIL" || fail "xenial avail"
 
+# DNS/NTP diagnostics are warning-only even with a legacy blocker policy.
+cp -a "$FIX/xenial-aio-current-blocked" "$WORKDIR/dns-ntp-warning"
+python3 - "$WORKDIR/dns-ntp-warning/summary.json" <<'PYFIX'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+d = json.loads(p.read_text())
+d["time"]["ntp_synchronized"] = False
+p.write_text(json.dumps(d))
+PYFIX
+sed -i -e 's/^archive.ubuntu.com\tSUCCESS/archive.ubuntu.com\tFAIL/' \
+       -e 's/^security.ubuntu.com\tSUCCESS/security.ubuntu.com\tFAIL/' "$WORKDIR/dns-ntp-warning/network/dns-tests.tsv"
+cp "$POLICY" "$WORKDIR/legacy-ntp.conf"
+sed -i 's/^UNKNOWN_NTP_STATUS=.*/UNKNOWN_NTP_STATUS=blocker/' "$WORKDIR/legacy-ntp.conf"
+run_pf "$WORKDIR/dns-ntp-result" --collection "$WORKDIR/dns-ntp-warning" --package-source-mode direct --bringup-mode offline --snapshot-reference snap-ok --policy "$WORKDIR/legacy-ntp.conf" || true
+for id in DNS_ARCHIVE_UBUNTU DNS_SECURITY_UBUNTU NTP_SYNCHRONIZED; do
+  grep -E "^$id[[:space:]]" "$RESDIR/checks.tsv" | grep -q $'\tWARN\tWARNING\t' \
+    && pass "$id advisory" || fail "$id remains blocking"
+done
+grep -E '^XENIAL_REPOSITORY[[:space:]]' "$RESDIR/checks.tsv" | grep -q FAIL \
+  && pass "actual unavailable repository remains blocked" || fail "repository gate weakened"
+
 # 34. archive 404 + old-releases 200 fallback
 run_pf "$WORKDIR/fallback" --collection "$FIX/xenial-archive-404-old-releases-200" --package-source-mode direct --bringup-mode offline --snapshot-reference snap-ok || true
 grep XENIAL_REPOSITORY "$RESDIR/checks.tsv" | grep -q PASS && pass "xenial old-releases fallback PASS" || fail "fallback"

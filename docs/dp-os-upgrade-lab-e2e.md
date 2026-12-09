@@ -28,7 +28,7 @@ If `/etc/dp-os-upgrade-lab-allowed` is missing, the lab script refuses to run.
 9. Mirror recovery → resume  
 10. State corruption → fail closed  
 11. Disk low → pre-start block  
-12. NTP fail → pre-start block  
+12. NTP fail → warning, upgrade continues
 13. APT lock → pre-start block  
 14. pause / unpause  
 15. `/opt/aelladata` critical checksum validation  
