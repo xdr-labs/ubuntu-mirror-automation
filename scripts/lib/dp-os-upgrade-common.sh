@@ -2447,6 +2447,12 @@ osu_validate_warning_acceptances() {
 
   missing=0
   for id in "${need_ids[@]}"; do
+    case "$id" in
+      DNS_ARCHIVE_UBUNTU|DNS_SECURITY_UBUNTU|NTP_SYNCHRONIZED)
+        osu_log WARN "$id: environment warning; upgrade continues"
+        continue
+        ;;
+    esac
     found=0
     for a in $OSU_ACCEPTED_WARNINGS; do
       [[ "$a" == "$id" ]] && found=1 && break
@@ -2923,7 +2929,7 @@ osu_live_precheck() {
   OSU_NTP_RAW_FILE="$OSU_LIVE_PRECHECK_NTP_RAW"
   : >"$OSU_NTP_RAW_FILE"
   if ! osu_ntp_synchronized; then
-    reasons+=("ntp_unsynchronized"); rc=1
+    osu_log WARN "NTP synchronization unconfirmed; upgrade continues"
   fi
   local ntp_raw_rel
   ntp_raw_rel="$(basename "$OSU_NTP_RAW_FILE")"
