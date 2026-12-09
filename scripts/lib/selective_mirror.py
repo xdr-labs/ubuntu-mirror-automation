@@ -417,8 +417,17 @@ class _CaptureRedirects(HTTPRedirectHandler):
         self.chain = []
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        new_host = (urlparse(newurl).hostname or '').lower()
+        target = urlparse(newurl)
+        new_host = (target.hostname or '').lower()
         orig_host = (urlparse(req.full_url).hostname or '').lower()
+        # R2 production distribution must not redirect to an Ubuntu archive,
+        # another host, a nonstandard port, or an unencrypted endpoint.
+        if orig_host == 'downloads.xdr.ooo' and (
+                new_host != orig_host or target.scheme.lower() != 'https'
+                or target.port not in (None, 443)
+                or target.username is not None or target.password is not None):
+            raise HTTPError(newurl, 403, 'R2 redirect authority rejected',
+                            headers, fp)
         if new_host and new_host != orig_host:
             official = self._OFFICIAL_HOSTS
             if orig_host in official:

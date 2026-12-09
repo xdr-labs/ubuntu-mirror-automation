@@ -298,9 +298,13 @@ APT repair, product removal or runtime downgrade. Normal staging and bringup
 never invoke this recovery entry point automatically.
 
 Obtain the current helper from the verified client generation. The exact
-recovery package is available from
+recovery package is served by the mirror preparation path from the
+[fixed R2 companion object](https://downloads.xdr.ooo/dp-os-upgrade/prerequisites/noble/libssl-dev_3.0.13-0ubuntu3.15_amd64.deb).
+Its immutable source is
 [Ubuntu's 2026-09-19 snapshot](https://snapshot.ubuntu.com/ubuntu/20260919T000000Z/pool/main/o/openssl/libssl-dev_3.0.13-0ubuntu3.15_amd64.deb).
-Its SHA256 is
+The R2 object must be published and verified before deploying this revision;
+do not replace an existing object with different bytes. No OS Core or Phase 2
+bundle regeneration is needed for this companion. Its SHA256 is
 `cefc6371d90d953a4cbb35d72d871f057e4b961a3107186f67fe96a88040cdb8`.
 This digest was checked through the Ubuntu archive key, signed snapshot
 InRelease, Packages index and downloaded package; the helper also enforces it.
