@@ -407,7 +407,7 @@ dp2_prepare_bringup_controller_dependencies() {
     tmp="$(mktemp "$(dirname "$dest")/.dp2-controller.XXXXXX")"
     url="${mirror%/}/client/${rel}"
     action="DOWNLOAD"
-    if ! curl -fsSL --connect-timeout 30 --retry 3 --retry-delay 2 \
+    if ! curl ${DP_DOWNLOAD_CURL_OPTS[@]+"${DP_DOWNLOAD_CURL_OPTS[@]}"} -fsSL --connect-timeout 30 --retry 3 --retry-delay 2 \
         -o "$tmp" "$url"
     then
       rm -f "$tmp"
