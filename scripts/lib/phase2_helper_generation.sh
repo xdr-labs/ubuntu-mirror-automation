@@ -169,6 +169,8 @@ B='${bundle_sha}'
 P='${prereq_id_sha}'
 # Allowlisted operator passthrough only. Target/mirror/trust anchors are fixed.
 SOURCE_DP_VERSION_OPT=()
+DOWNLOAD_PROXY_OPT=()
+DOWNLOAD_CURL_OPTS=()
 while [[ \$# -gt 0 ]]; do
   case "\$1" in
     --source-dp-version)
@@ -186,19 +188,28 @@ while [[ \$# -gt 0 ]]; do
       SOURCE_DP_VERSION_OPT=(--source-dp-version "\$2")
       shift 2
       ;;
+    --download-proxy)
+      if [[ \${#DOWNLOAD_PROXY_OPT[@]} -ne 0 || ! "\${2:-}" =~ ^https?://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}/?\$ ]]; then
+        echo "FATAL: invalid or repeated --download-proxy (expected http[s]://host:port)" >&2
+        exit 2
+      fi
+      DOWNLOAD_PROXY_OPT=(--download-proxy "\$2")
+      DOWNLOAD_CURL_OPTS=(--proxy "\$2" --noproxy "")
+      shift 2
+      ;;
     --target-version|--mirror-url|--same-version-recovery)
       echo "FATAL: protected option '\$1' cannot be overridden via upgrade-phase2.sh" >&2
       exit 2
       ;;
     -h|--help)
-      echo "Usage: bash upgrade-phase2.sh [--source-dp-version X.Y.Z]"
+      echo "Usage: bash upgrade-phase2.sh [--source-dp-version X.Y.Z] [--download-proxy URL]"
       echo "Target ${ver} and mirror URL are fixed by Mirror Manager publication."
       echo "Normal upgrades do NOT enable same-version recovery."
       echo "For authorized recovery only, use upgrade-phase2-same-version-recovery.sh"
       exit 0
       ;;
     *)
-      echo "FATAL: unknown option '\$1' (only --source-dp-version is allowed)" >&2
+      echo "FATAL: unknown option '\$1' (only --source-dp-version and --download-proxy are allowed)" >&2
       exit 2
       ;;
   esac
@@ -208,13 +219,13 @@ trap 'rm -rf "\$W"' EXIT
 cd "\$W"
 mkdir -p lib
 for F in "\$GEN" "\$SCRIPT" bringup_py3_dp_lifecycle.sh lib/dp-{offline-source-product-version,phase2-operation-progress,phase2-bringup-lifecycle,phase2-ubuntu-prerequisites,phase2-time-readiness,phase2-staging-contract,phase2-post-bringup-migration,phase2-cluster-validation}.sh; do
-  curl -fsSLo "\$F" "\$MIRROR/client/\$F" || exit 1
+  curl "\${DOWNLOAD_CURL_OPTS[@]}" -fsSLo "\$F" "\$MIRROR/client/\$F" || exit 1
 done
 printf '%s  %s\\n' "\$H" "\$GEN" | sha256sum -c -
 sha256sum -c "\$GEN"
 # Normal path: never force --same-version-recovery. Healthy source==target
 # must yield ALREADY_AT_TARGET / same-version gate without destructive recovery.
-sudo bash "./\$SCRIPT" --target-version "\$VER" --mirror-url "\$MIRROR" --expected-bundle-sha256 "\$B" --expected-prereq-identity-sha256 "\$P" "\${SOURCE_DP_VERSION_OPT[@]}"
+sudo bash "./\$SCRIPT" --target-version "\$VER" --mirror-url "\$MIRROR" --expected-bundle-sha256 "\$B" --expected-prereq-identity-sha256 "\$P" "\${SOURCE_DP_VERSION_OPT[@]}" "\${DOWNLOAD_PROXY_OPT[@]}"
 EOF
   chmod 0644 "$dest"
   bash -n "$dest" || {
@@ -243,6 +254,8 @@ if [[ "\${CONFIRM_SAME_VERSION_RECOVERY:-}" != "YES" ]]; then
   exit 2
 fi
 SOURCE_DP_VERSION_OPT=()
+DOWNLOAD_PROXY_OPT=()
+DOWNLOAD_CURL_OPTS=()
 while [[ \$# -gt 0 ]]; do
   case "\$1" in
     --source-dp-version)
@@ -254,12 +267,21 @@ while [[ \$# -gt 0 ]]; do
       SOURCE_DP_VERSION_OPT=(--source-dp-version "\$2")
       shift 2
       ;;
+    --download-proxy)
+      if [[ \${#DOWNLOAD_PROXY_OPT[@]} -ne 0 || ! "\${2:-}" =~ ^https?://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\]):[0-9]{1,5}/?\$ ]]; then
+        echo "FATAL: invalid or repeated --download-proxy (expected http[s]://host:port)" >&2
+        exit 2
+      fi
+      DOWNLOAD_PROXY_OPT=(--download-proxy "\$2")
+      DOWNLOAD_CURL_OPTS=(--proxy "\$2" --noproxy "")
+      shift 2
+      ;;
     --target-version|--mirror-url|--same-version-recovery)
       echo "FATAL: protected option '\$1' cannot be overridden" >&2
       exit 2
       ;;
     -h|--help)
-      echo "Usage: CONFIRM_SAME_VERSION_RECOVERY=YES bash upgrade-phase2-same-version-recovery.sh [--source-dp-version X.Y.Z]"
+      echo "Usage: CONFIRM_SAME_VERSION_RECOVERY=YES bash upgrade-phase2-same-version-recovery.sh [--source-dp-version X.Y.Z] [--download-proxy URL]"
       exit 0
       ;;
     *)
@@ -273,11 +295,11 @@ trap 'rm -rf "\$W"' EXIT
 cd "\$W"
 mkdir -p lib
 for F in "\$GEN" "\$SCRIPT" bringup_py3_dp_lifecycle.sh lib/dp-{offline-source-product-version,phase2-operation-progress,phase2-bringup-lifecycle,phase2-ubuntu-prerequisites,phase2-time-readiness,phase2-staging-contract,phase2-post-bringup-migration,phase2-cluster-validation}.sh; do
-  curl -fsSLo "\$F" "\$MIRROR/client/\$F" || exit 1
+  curl "\${DOWNLOAD_CURL_OPTS[@]}" -fsSLo "\$F" "\$MIRROR/client/\$F" || exit 1
 done
 printf '%s  %s\\n' "\$H" "\$GEN" | sha256sum -c -
 sha256sum -c "\$GEN"
-sudo bash "./\$SCRIPT" --target-version "\$VER" --same-version-recovery --mirror-url "\$MIRROR" --expected-bundle-sha256 "\$B" --expected-prereq-identity-sha256 "\$P" "\${SOURCE_DP_VERSION_OPT[@]}"
+sudo bash "./\$SCRIPT" --target-version "\$VER" --same-version-recovery --mirror-url "\$MIRROR" --expected-bundle-sha256 "\$B" --expected-prereq-identity-sha256 "\$P" "\${SOURCE_DP_VERSION_OPT[@]}" "\${DOWNLOAD_PROXY_OPT[@]}"
 EOF
   chmod 0644 "$recovery"
   bash -n "$recovery" || {

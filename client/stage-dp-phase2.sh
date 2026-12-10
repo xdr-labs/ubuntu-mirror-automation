@@ -17,6 +17,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # generation manifest. A sidecar-only / bash -n fetch is never sufficient.
 _STAGE_EARLY_MIRROR=""
 _stage_early_args=("$@")
+# Optional download-only proxy; never export to the environment.
+DP_DOWNLOAD_CURL_OPTS=()
+_STAGE_PROXY_SEEN=0
+for ((_stage_i = 0; _stage_i < ${#_stage_early_args[@]}; _stage_i++)); do
+  if [[ "${_stage_early_args[_stage_i]}" == "--download-proxy" ]]; then
+    _stage_proxy="${_stage_early_args[_stage_i + 1]:-}"
+    if [[ "$_STAGE_PROXY_SEEN" == 1 || ! "$_stage_proxy" =~ ^https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}/?$ ]]; then
+      printf 'ERROR: invalid or repeated --download-proxy (expected http[s]://host:port)\n' >&2
+      exit 2
+    fi
+    DP_DOWNLOAD_CURL_OPTS=(--proxy "$_stage_proxy" --noproxy "")
+    _STAGE_PROXY_SEEN=1
+    ((_stage_i += 1))
+  fi
+done
+unset _stage_proxy
 for ((_stage_i = 0; _stage_i < ${#_stage_early_args[@]}; _stage_i++)); do
   if [[ "${_stage_early_args[_stage_i]}" == "--mirror-url" ]]; then
     _STAGE_EARLY_MIRROR="${_stage_early_args[_stage_i + 1]:-}"
@@ -56,7 +72,7 @@ _stage_fetch_helper_verified() {
   mkdir -p "$(dirname "$dest")"
   tmp="$(mktemp "$(dirname "$dest")/.stage-helper.XXXXXX")"
   url="${_STAGE_EARLY_MIRROR}/client/${rel}"
-  if ! curl -fsSL --connect-timeout 30 --retry 3 --retry-delay 2 -o "$tmp" "$url"; then
+  if ! curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 30 --retry 3 --retry-delay 2 -o "$tmp" "$url"; then
     rm -f "$tmp"
     printf 'ERROR: PHASE2_HELPER_GENERATION=FAIL reason=download_failed path=%s\n' "$rel" >&2
     return 1
@@ -205,6 +221,7 @@ Required:
                                Pre-trusted Phase 2 prerequisite identity SHA256
 
 Options:
+  --download-proxy URL     Optional HTTP(S) proxy for file downloads only
   --source-dp-version VER  Explicit source DP product version (operator override)
   --same-version-recovery  Allow source==target when Post-Phase1 Noble recovery applies
   --keep-cache             Keep verified bundle cache after successful staging
@@ -469,6 +486,10 @@ parse_args() {
       --mirror-url)
         MIRROR_URL="${2:-}"
         [[ -n "$MIRROR_URL" ]] || die "--mirror-url requires a value"
+        shift 2
+        ;;
+      --download-proxy)
+        # Validated before the first possible helper download.
         shift 2
         ;;
       --expected-bundle-sha256)
@@ -1299,7 +1320,7 @@ load_release_env_from_mirror() {
   local url="${MIRROR_URL}/dp-phase2/${TARGET_DP_VERSION}/release.env"
   local tmp
   tmp="$(mktemp)"
-  if ! curl -fsS --connect-timeout 15 --max-time 60 -o "$tmp" "$url"; then
+  if ! curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsS --connect-timeout 15 --max-time 60 -o "$tmp" "$url"; then
     rm -f "$tmp"
     die "failed to fetch release.env from ${url}"
   fi
@@ -1370,7 +1391,7 @@ ensure_verified_bundle() {
   log "DOWNLOAD_CHECKSUM url=$(dp2_progress_sanitize_target "$sha_url")"
   BUNDLE_DOWNLOAD_ATTEMPTED="YES"
   if ! dp2_run_with_heartbeat phase2_bundle_checksum_fetch "$sha_url" -- \
-      curl -fsSL --connect-timeout 30 --retry 5 -o "${cache_sha}.tmp" "$sha_url"
+      curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 30 --retry 5 -o "${cache_sha}.tmp" "$sha_url"
   then
     die "bundle checksum download failed"
   fi
@@ -1387,7 +1408,7 @@ ensure_verified_bundle() {
   fi
 
   # Best-effort Content-Length for progress (do not invent if unavailable)
-  bytes_total="$(curl -fsSI --connect-timeout 10 --max-time 15 "$bundle_url" 2>/dev/null \
+  bytes_total="$(curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSI --connect-timeout 10 --max-time 15 "$bundle_url" 2>/dev/null \
     | awk -F': ' 'BEGIN{IGNORECASE=1} /^Content-Length:/ {gsub(/\r/,"",$2); print $2; exit}')"
   [[ "$bytes_total" =~ ^[0-9]+$ ]] || bytes_total="UNKNOWN"
 
@@ -1441,7 +1462,7 @@ ensure_verified_bundle() {
     mode="RESUME"
     log "ARTIFACT_CACHE_RESULT=RESUMED"
     if ! dp2_run_download_with_progress phase2_bundle_download "$mode" "$cache_part" "$bytes_total" \
-        curl -fsSL --connect-timeout 30 --retry 5 --retry-delay 5 \
+        curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 30 --retry 5 --retry-delay 5 \
         --continue-at - -o "$cache_part" "$bundle_url"
     then
       log "RESUME_UNSUPPORTED=falling back to full download"
@@ -1449,7 +1470,7 @@ ensure_verified_bundle() {
       ARTIFACT_CACHE_RESULT="DOWNLOADED"
       mode="FULL"
       if ! dp2_run_download_with_progress phase2_bundle_download "$mode" "$cache_part" "$bytes_total" \
-          curl -fsSL --connect-timeout 30 --retry 5 --retry-delay 5 \
+          curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 30 --retry 5 --retry-delay 5 \
           -o "$cache_part" "$bundle_url"
       then
         die "bundle download failed"
@@ -1459,7 +1480,7 @@ ensure_verified_bundle() {
     mode="FULL"
     log "ARTIFACT_CACHE_RESULT=DOWNLOADED"
     if ! dp2_run_download_with_progress phase2_bundle_download "$mode" "$cache_part" "$bytes_total" \
-        curl -fsSL --connect-timeout 30 --retry 5 --retry-delay 5 \
+        curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 30 --retry 5 --retry-delay 5 \
         -o "$cache_part" "$bundle_url"
     then
       die "bundle download failed"
@@ -1620,7 +1641,7 @@ stage_phase2_ubuntu_prerequisites() {
   # Authenticated identity is the root of trust. Fetch and pin-check it before
   # any attacker-controlled state/manifest/archive field is consumed.
   tmp="$(mktemp "${ARTIFACT_DIR}/.${identity_name}.XXXXXX")"
-  if ! curl -fsSL --connect-timeout 15 --max-time 30 --retry 2 -o "$tmp" "$identity_url"; then
+  if ! curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 15 --max-time 30 --retry 2 -o "$tmp" "$identity_url"; then
     rm -f "$tmp"
     log "PHASE2_PREREQ_STAGE=FAIL reason=identity_not_published"
     return 1
@@ -1685,7 +1706,7 @@ stage_phase2_ubuntu_prerequisites() {
   fi
 
   tmp="$(mktemp "${ARTIFACT_DIR}/.${state_name}.XXXXXX")"
-  if ! curl -fsSL --connect-timeout 15 --max-time 30 --retry 2 -o "$tmp" "$state_url"; then
+  if ! curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 15 --max-time 30 --retry 2 -o "$tmp" "$state_url"; then
     rm -f "$tmp"
     log "PHASE2_PREREQ_STAGE=FAIL reason=state_not_published"
     return 1
@@ -1782,7 +1803,7 @@ stage_phase2_ubuntu_prerequisites() {
   fi
 
   tmp="$(mktemp "${ARTIFACT_DIR}/.${name}.XXXXXX")"
-  if ! curl -fsSL --connect-timeout 15 --max-time 120 --retry 2 -o "$tmp" "$url"; then
+  if ! curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 15 --max-time 120 --retry 2 -o "$tmp" "$url"; then
     rm -f "$tmp"
     log "PHASE2_PREREQ_STAGE=FAIL reason=artifact_http"
     return 1
@@ -1802,7 +1823,7 @@ stage_phase2_ubuntu_prerequisites() {
   fi
   sha_url="${url}.sha256"
   sha_dest="${dest}.sha256"
-  if ! curl -fsSL --connect-timeout 15 --max-time 30 -o "${sha_dest}.tmp" "$sha_url"; then
+  if ! curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 15 --max-time 30 -o "${sha_dest}.tmp" "$sha_url"; then
     rm -f "$tmp" "${sha_dest}.tmp"
     log "PHASE2_PREREQ_STAGE=FAIL reason=sha256_missing"
     return 1
@@ -1816,7 +1837,7 @@ stage_phase2_ubuntu_prerequisites() {
   fi
   mv -f "${sha_dest}.tmp" "$sha_dest"
   local manifest_dest="${ARTIFACT_DIR}/phase2-ubuntu-prerequisites.manifest.json"
-  if ! curl -fsSL --connect-timeout 15 --max-time 30 \
+  if ! curl "${DP_DOWNLOAD_CURL_OPTS[@]}" -fsSL --connect-timeout 15 --max-time 30 \
     -o "${manifest_dest}.tmp" \
     "${extras_base}/phase2-ubuntu-prerequisites.manifest.json"; then
     rm -f "$tmp" "$sha_dest" "${manifest_dest}.tmp"

@@ -105,6 +105,7 @@ TEST_LIST=(
   test_config_clear_and_scoped_invalidation.sh
   test_source_product_version.sh
   test_native_noble_source_resolution.sh
+  test_phase2_download_proxy.py
   test_phase2_wrapper_source_override.sh
   test_workflow_negative_contracts.sh
   test_workflow_pure_reads_and_legacy.sh

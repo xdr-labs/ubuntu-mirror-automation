@@ -63,13 +63,17 @@ uom_format_menu7_file() {
     return 1
   }
 
-  python3 - "$input" "$output" <<'PY'
+  python3 - "$input" "$output" "${3:-}" <<'PY'
 from pathlib import Path
 import re
 import sys
 
 src = Path(sys.argv[1])
 dst = Path(sys.argv[2])
+# Phase 2 only until Phase 1's upstream release-upgrader transport is covered.
+proxy = sys.argv[3]
+if proxy and not re.fullmatch(r"https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):[0-9]{1,5}/?", proxy):
+    raise SystemExit("MENU7_DISPLAY_FORMAT=FAIL reason=invalid_download_proxy")
 
 # Canonical WRAPPER_V1 command written by gui_client_hop_command_line().
 # The formatter changes presentation only; it does not change the saved command
@@ -126,6 +130,9 @@ def wrapper_display_lines(wrapper, url, sha):
         "printf '%s  %s\\n' \"$H\" \"$D\" | sha256sum -c - && "
         "mv -f \"$D\" \"$F\" && bash \"./$F\""
     )
+    if proxy and wrapper == "upgrade-phase2.sh":
+        line2 = line2.replace("curl -fsSLo", f"curl --proxy '{proxy}' --noproxy '' -fsSLo")
+        line3 += f" --download-proxy '{proxy}'"
     rendered = [line1, line2, line3]
     joined = "\n".join(rendered)
     if re.search(r"curl[^|;]*\|\s*(bash|sh)(\s|$)", joined):
@@ -408,12 +415,21 @@ uom_run_mirror_manager() {
   )"
 
   mm_menu7_textbox() {
-    local title="$1" canonical="$2" display rc=0
+    local title="$1" canonical="$2" display proxy="" rc=0
+    # Scope is deliberately Phase 2 only until the Phase 1 release-upgrader
+    # acquisition path can be supported without inheriting a proxy environment.
+    if grep -q '^cd /home/aella && curl -fsSLo upgrade-phase2\.sh\.download ' "$canonical"; then
+      if ! proxy="$(mm_whiptail_input "Phase 2 download proxy (optional)" \
+        "HTTP(S) proxy URL, e.g. http://10.46.48.90:9090.\nLeave blank for existing behavior.\nPhase 1 commands are unchanged." "")"; then
+        return 0
+      fi
+    fi
     display="$(mktemp /tmp/dp-client-upgrade-commands-display.XXXXXX.txt)"
-    if uom_format_menu7_file "$canonical" "$display"; then
+    if uom_format_menu7_file "$canonical" "$display" "$proxy"; then
       _uom_core_menu7_textbox "$title" "$display" || rc=$?
     else
       rm -f "$display"
+      mm_whiptail_msg "$title" "Cannot format commands. Check the optional Phase 2 proxy URL (http[s]://host:port)."
       return 1
     fi
     rm -f "$display"
@@ -427,11 +443,11 @@ uom_main() {
   local cmd="${1:-mirror-manager}"
   case "$cmd" in
     --format-menu7)
-      [[ $# -eq 3 ]] || {
-        printf 'Usage: %s --format-menu7 INPUT OUTPUT\n' "$0" >&2
+      [[ $# -eq 3 || $# -eq 4 ]] || {
+        printf 'Usage: %s --format-menu7 INPUT OUTPUT [PHASE2_DOWNLOAD_PROXY]\n' "$0" >&2
         exit 2
       }
-      uom_format_menu7_file "$2" "$3"
+      uom_format_menu7_file "$2" "$3" "${4:-}"
       ;;
     -h|--help|help)
       uom_public_help
