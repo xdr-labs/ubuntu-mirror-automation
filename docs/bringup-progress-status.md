@@ -35,3 +35,13 @@ current-run cluster confirmation, and migration PASS or NOT_REQUIRED. Resume,
 migration execution and confirmation remain explicit operator actions. No
 vendor script, sealed bundle, package-installation order or NTP policy changes
 are part of this display correction.
+
+When recording the last required cluster-validation or migration confirmation
+produces `DP_UPGRADE_COMPLETE=YES`, the lifecycle controller removes its local
+Phase 1 login fragment (`/etc/motd.d/99-stellar-offline-upgrade`). No other MOTD
+file or upgrade record is changed. A missing fragment is harmless; a removal
+failure emits `PHASE2_MOTD_CLEANUP=WARN` and does not invalidate the completed
+upgrade. Failed or pending completion leaves the fragment intact.
+Read-only status and validation commands do not change MOTD. On worker nodes
+not running the controller, remove that same fragment locally only after the
+cluster upgrade has been verified; the controller does not remotely modify it.
