@@ -142,8 +142,89 @@ def check_restore():
         print("PASS shell restore status, restore, idempotence, identity drift, override")
 
 
+def check_completion_banner():
+    """Exercise the real local completion hook in a fake filesystem."""
+    with tempfile.TemporaryDirectory(prefix="phase2-motd-test-") as temp:
+        d = pathlib.Path(temp)
+        motd = d / "99-stellar-offline-upgrade"
+        other = d / "00-other-motd"
+        other.write_text("unrelated login banner\n")
+        assert WRAP.count("/etc/motd.d/99-stellar-offline-upgrade") == 1
+        fixture = WRAP.replace(
+            "/etc/motd.d/99-stellar-offline-upgrade", str(motd)
+        ).replace("/root/restore-aella-shell.sh", str(d / "absent-restore-helper"))
+        (d / "lib").symlink_to(ROOT / "client/lib", target_is_directory=True)
+        wrapper = d / "wrapper.sh"
+        wrapper.write_text(fixture)
+        script = r"""
+export DP_PHASE2_BRINGUP_LIB_ONLY=1
+source "$1"
+p2b_status_snapshot() { :; }
+p2b_current_run_completion_coherent() { [[ "$COHERENT" == YES ]]; }
+p2b_load_cluster_validation() { CLUSTER_VALIDATION="$VALIDATION"; }
+p2b_load_post_bringup_migration() { POST_BRINGUP_MIGRATION="$MIGRATION"; }
+p2b_dir() { printf '%s\n' "$FIXTURE_DIR"; }
+p2b_read_file() {
+    case "$1" in
+        */orchestration-topology) printf '%s\n' "$TOPOLOGY" ;;
+        */log-path) printf '%s\n' "$1" ;;
+    esac
+}
+p2b_current_run_log_contains() { [[ "$WORKERS_READY" == YES ]]; }
+rm() {
+    if [[ "$REMOVE_FAIL" == YES ]]; then return 1; fi
+    command rm "$@"
+}
+p2b_try_auto_restore_local_aella_shell
+"""
+        def run(coherent="YES", validation="PASS", migration="NOT_REQUIRED",
+                topology="workers=;standby=", workers="YES", fail="NO"):
+            result = subprocess.run(
+                ["bash", "-c", script, "test", str(wrapper)],
+                env={**os.environ, "FIXTURE_DIR": str(d), "COHERENT": coherent,
+                     "VALIDATION": validation, "MIGRATION": migration,
+                     "TOPOLOGY": topology, "WORKERS_READY": workers,
+                     "REMOVE_FAIL": fail},
+                capture_output=True, text=True, timeout=10,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert other.read_text() == "unrelated login banner\n"
+            return result.stdout + result.stderr
+
+        banner = "STELLAR DP OS UPGRADE - PHASE 1 COMPLETE (NOBLE)\n"
+        for kwargs in (
+            {"coherent": "NO"},
+            {"validation": "PENDING"},
+            {"validation": "FAIL"},
+            {"migration": "REQUIRED"},
+            {"migration": "FAIL"},
+            {"topology": "workers=192.0.2.10;standby=", "workers": "NO"},
+        ):
+            motd.write_text(banner)
+            out = run(**kwargs)
+            assert "DP_UPGRADE_COMPLETE=NO" in out, out
+            assert motd.read_text() == banner, out
+
+        for kwargs in ({}, {"migration": "PASS",
+                              "topology": "workers=192.0.2.10;standby="}):
+            motd.write_text(banner)
+            out = run(**kwargs)
+            assert "DP_UPGRADE_COMPLETE=YES" in out, out
+            assert "PHASE2_MOTD_CLEANUP=PASS" in out, out
+            assert not motd.exists(), out
+
+        out = run()
+        assert "PHASE2_MOTD_CLEANUP=PASS" in out and not motd.exists(), out
+        motd.write_text(banner)
+        out = run(fail="YES")
+        assert "PHASE2_MOTD_CLEANUP=WARN" in out, out
+        assert motd.read_text() == banner, out
+        print("PASS Phase 2 banner: incomplete preserved, complete removed, absent idempotent, failure warns")
+
+
 if __name__ == "__main__":
     check_static()
     check_skew()
     check_restore()
+    check_completion_banner()
     print("PHASE2_SHELL_RECOVERY_SKEW=PASS")

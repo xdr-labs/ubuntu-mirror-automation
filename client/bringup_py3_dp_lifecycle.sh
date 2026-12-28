@@ -642,6 +642,14 @@ p2b_try_auto_restore_local_aella_shell() {
     echo "PHASE2_AELLA_SHELL_RESTORE=DEFERRED reason=upgrade_not_complete"
     return 0
   fi
+  # Phase 1 writes a static MOTD fragment. Remove only that fragment after
+  # the existing full-completion gate; never alter other login messages.
+  local phase1_motd="/etc/motd.d/99-stellar-offline-upgrade"
+  if rm -f -- "$phase1_motd"; then
+    echo "PHASE2_MOTD_CLEANUP=PASS"
+  else
+    echo "PHASE2_MOTD_CLEANUP=WARN reason=local_remove_failed path=$phase1_motd" >&2
+  fi
   if [[ -f "$helper" ]]; then
     if bash "$helper" --auto; then
       echo "PHASE2_AELLA_SHELL_RESTORE=AUTO_LOCAL_PASS"
